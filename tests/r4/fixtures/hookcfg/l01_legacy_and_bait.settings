@@ -1,0 +1,45 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\old-install\\pcdeck\\pcdeck-hook.exe",
+            "args": [
+              "--event",
+              "Stop"
+            ]
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo pcdeck-hook"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:\\fake\\pcdeck-hook.exe\" --event SessionEnd"
+          },
+          {
+            "type": "command",
+            "command": "C:\\old-install\\pcdeck\\pcdeck-hook.exe",
+            "args": [
+              "--event",
+              "SessionEnd"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "disableAllHooks": true
+}

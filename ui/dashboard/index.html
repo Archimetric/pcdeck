@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 글자는 모두 문구 표 키다(R13 T-B2, SPEC-R13 D-1): data-t="키" = 글자 노드, data-t-<속성>="키" = 속성(aria-label·placeholder·title·alt). 채우는 쪽 = i18n-dom.js (표를 받은 뒤·언어가 바뀔 때). 표를 받기 전에는 비어 있다. data-theme 은 theme.js 가 theme.get 으로 바꾼다(기본 어두운 — D-17) -->
+<title data-t="dash.shell.title">pcdeck</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>pcdeck</h1>
+  <nav class="tabs" role="tablist" data-t-aria-label="dash.shell.tabs_label">
+    <button type="button" role="tab" id="tab-home" data-tab="home" aria-controls="panel-home" aria-selected="true" data-t="dash.shell.tab.home"></button>
+    <button type="button" role="tab" id="tab-modes" data-tab="modes" aria-controls="panel-modes" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.modes"></button>
+    <button type="button" role="tab" id="tab-optimize" data-tab="optimize" aria-controls="panel-optimize" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.optimize"></button>
+    <button type="button" role="tab" id="tab-winset" data-tab="winset" aria-controls="panel-winset" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.winset"></button>
+    <button type="button" role="tab" id="tab-tools" data-tab="tools" aria-controls="panel-tools" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.tools"></button>
+    <button type="button" role="tab" id="tab-storage" data-tab="storage" aria-controls="panel-storage" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.storage"></button>
+    <button type="button" role="tab" id="tab-devices" data-tab="devices" aria-controls="panel-devices" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.devices"></button>
+    <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.settings"></button>
+    <button type="button" role="tab" id="tab-diagnostics" data-tab="diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1" data-t="dash.shell.tab.diagnostics"></button>
+  </nav>
+</header>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<main>
+  <!-- 다시 시작 배너(R6 S6, N-18) — 설치된 버전 ≠ 실행 중 버전일 때 홈·설정 탭 패널 위에(update.js 가 두 탭에서만 보인다). 대화상자가 아니라 줄 하나(오버레이 없음) -->
+  <div id="restart-banner" class="banner restart-banner" role="status" hidden>
+    <span class="restart-text" data-t="dash.update.banner"></span>
+    <button type="button" class="primary" id="btn-restart" data-t="dash.update.btn_restart"></button>
+    <span class="status" id="restart-result" aria-live="polite"></span>
+  </div>
+
+  <!-- 홈 -->
+  <section id="panel-home" role="tabpanel" aria-labelledby="tab-home">
+    <div id="safe-note" class="note warn" hidden>
+      <strong data-t="dash.home.safe_title"></strong>
+      <p data-t="dash.home.safe_body"></p>
+    </div>
+
+    <article class="card" id="card-commit" aria-labelledby="h-commit">
+      <h2 id="h-commit" data-t="dash.home.commit_title"></h2>
+      <p class="big"><span id="commit-line">—</span></p>
+      <p class="row">
+        <span id="commit-pct" class="pct">—</span>
+        <span id="commit-level" class="badge level-unknown" data-t="native.level.unknown"></span>
+      </p>
+      <div class="gauge" id="commit-gauge" role="meter" data-t-aria-label="dash.home.gauge_label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="gauge-fill" id="commit-gauge-fill"></div>
+      </div>
+      <p id="avail-min" class="muted">—</p>
+    </article>
+
+    <article class="card" aria-labelledby="h-disk">
+      <h2 id="h-disk" data-t="dash.home.disk_title"></h2>
+      <p id="disk-line" class="big">—</p>
+    </article>
+
+    <article class="card" aria-labelledby="h-top">
+      <h2 id="h-top" data-t="dash.home.top_title"></h2>
+      <table class="table" id="top-table">
+        <thead><tr><th scope="col" data-t="dash.home.top_col_app"></th><th scope="col" class="num" data-t="dash.home.top_col_count"></th><th scope="col" class="num" data-t="dash.home.top_col_commit"></th></tr></thead>
+        <tbody id="top-body"><tr><td colspan="3" class="muted" data-t="dash.home.top_measuring"></td></tr></tbody>
+      </table>
+      <p id="top-unreadable" class="muted">—</p>
+      <p id="top-age" class="muted"></p>
+    </article>
+
+    <!-- Claude 세션 묶음 (원장 R-042) — 세션마다 띄운 프로세스·중복 서버 경고. 보기 전용. 카드는 agent-sessions.js 가 문구 표의 현재 언어로 만든다 -->
+    <div id="sess-root"></div>
+
+    <!-- 나의 기록 (R7 S7 — F-11.1·F-11.2, 문구 원본 03 [R7 S7]). 그래프·목록은 history.js 가 DOM 으로 그린다 -->
+    <article class="card" id="card-history" aria-labelledby="h-history">
+      <h2 id="h-history" data-t="dash.history.title"></h2>
+      <p class="hint" data-t="dash.history.hint"></p>
+      <div class="hist-controls">
+        <div class="hist-seg" role="group" data-t-aria-label="dash.history.range_label">
+          <button type="button" id="hist-range-24h" aria-pressed="true" data-t="dash.history.range_24h"></button>
+          <button type="button" id="hist-range-7d" aria-pressed="false" data-t="dash.history.range_7d"></button>
+          <button type="button" id="hist-range-30d" aria-pressed="false" data-t="dash.history.range_30d"></button>
+        </div>
+        <div class="hist-seg" role="group" data-t-aria-label="dash.history.metric_label">
+          <button type="button" id="hist-metric-commit" aria-pressed="true" data-t="dash.history.metric_commit"></button>
+          <button type="button" id="hist-metric-disk_free" aria-pressed="false" data-t="dash.history.metric_disk"></button>
+          <button type="button" id="hist-metric-cpu" aria-pressed="false" data-t="dash.history.metric_cpu"></button>
+        </div>
+        <span id="hist-status" class="status" role="status" aria-live="polite"></span>
+      </div>
+      <p id="hist-axis" class="muted small">—</p>
+      <svg id="hist-svg" class="hist-chart" role="img" aria-labelledby="hist-svg-title" focusable="false"><title id="hist-svg-title">pcdeck</title></svg>
+      <p id="hist-empty" class="muted" data-t="dash.history.empty" hidden></p>
+      <p id="hist-nometric" class="muted" data-t="dash.history.no_metric" hidden></p>
+      <p id="hist-summary" class="hist-summary"></p>
+      <p id="hist-presentation" class="note warn" data-t="dash.history.presentation" hidden></p>
+      <h3 class="sub" data-t="dash.history.runs_title"></h3>
+      <ul id="hist-runs" class="plain-list hist-runs"><li class="muted" data-t="dash.common.loading"></li></ul>
+      <p class="row">
+        <button type="button" id="hist-export" data-t="dash.history.export"></button>
+        <span id="hist-export-status" class="status" role="status" aria-live="polite"></span>
+      </p>
+      <p class="hint" data-t="dash.history.export_hint"></p>
+      <!-- 요약 내보내기 (R6 S2 — F-17, 문구 원본 03 [R6 S2]). 대화상자는 summary.js 가 열 때만 만든다 -->
+      <p class="row">
+        <button type="button" id="sum-open" data-t="dash.summary.title"></button>
+        <span id="sum-status" class="status" role="status" aria-live="polite"></span>
+      </p>
+      <p class="hint" data-t="dash.summary.open_hint"></p>
+    </article>
+
+    <p id="home-stamp" class="muted small"></p>
+  </section>
+
+  <!-- 작업 모드 (R2-T3b) — 조회·편집만. 적용·되돌리기는 막대 패널에서 한다 -->
+  <section id="panel-modes" role="tabpanel" aria-labelledby="tab-modes" hidden>
+    <div id="modes-recovery" class="note warn" role="alert" hidden></div>
+    <div id="modes-busy" class="note" role="status" hidden></div>
+    <p id="modes-presentation" class="note warn" data-t="dash.modes.presentation" hidden></p>
+
+    <div id="modes-list-view">
+      <article class="card" aria-labelledby="h-modes">
+        <h2 id="h-modes" data-t="dash.modes.title"></h2>
+        <p class="hint" data-t="dash.modes.hint_what"></p>
+        <p class="hint" data-t="dash.modes.hint_protected"></p>
+        <ul id="modes-list" class="mode-list"></ul>
+        <p><button type="button" id="btn-mode-new" data-t="dash.modes.new"></button></p>
+        <p id="modes-list-status" class="status" aria-live="polite"></p>
+      </article>
+
+      <article id="mode-preview-card" class="card" aria-labelledby="mode-preview-title" hidden>
+        <div class="row-between">
+          <h2 id="mode-preview-title"></h2>
+          <button type="button" id="btn-preview-close" data-t="dash.common.close"></button>
+        </div>
+        <div id="mode-preview-body"></div>
+      </article>
+
+      <article class="card" aria-labelledby="h-runs">
+        <h2 id="h-runs" data-t="dash.modes.runs_title"></h2>
+        <table class="table" id="runs-table">
+          <thead><tr><th scope="col" data-t="dash.modes.runs_col_start"></th><th scope="col" data-t="dash.modes.runs_col_mode"></th><th scope="col" data-t="dash.modes.runs_col_state"></th><th scope="col" data-t="dash.modes.runs_col_result"></th><th scope="col" class="num" data-t="dash.modes.runs_col_commit"></th><th scope="col"><span class="sr-only" data-t="dash.modes.runs_col_action"></span></th><th scope="col"><span class="sr-only" data-t="dash.modes.runs_col_detail"></span></th></tr></thead>
+          <tbody id="runs-body"><tr><td colspan="7" class="muted" data-t="dash.common.loading"></td></tr></tbody>
+        </table>
+      </article>
+
+      <article class="card" aria-labelledby="h-prot">
+        <h2 id="h-prot" data-t="dash.protect.title"></h2>
+        <p class="hint" data-t="dash.protect.hint_modes"></p>
+        <ul id="prot-builtin" class="plain-list"></ul>
+        <h3 class="sub" data-t="dash.protect.extra_title"></h3>
+        <ul id="prot-extra" class="plain-list"></ul>
+        <div class="row">
+          <label for="prot-name" class="sr-only" data-t="dash.protect.name_label"></label>
+          <input type="text" id="prot-name" placeholder="Code.exe" autocomplete="off" spellcheck="false" size="28">
+          <button type="button" id="prot-add" data-t="dash.protect.add"></button>
+        </div>
+        <p id="prot-status" class="status" aria-live="polite"></p>
+      </article>
+    </div>
+
+    <div id="modes-edit-view" hidden></div>
+  </section>
+
+  <!-- 일괄 최적화 (R2c-T3b) — ② 에서 닫을 프로그램 고르기·보호 목록·실행 기록. 실행·되돌리기는 막대 패널에서만 한다 -->
+  <section id="panel-optimize" role="tabpanel" aria-labelledby="tab-optimize" hidden>
+    <p id="opt-presentation" class="note warn" data-t="dash.optimize.presentation" hidden></p>
+
+    <article class="card" aria-labelledby="h-opt-pick">
+      <h2 id="h-opt-pick" data-t="dash.optimize.pick_title"></h2>
+      <p class="hint" data-t="dash.optimize.pick_hint_where"></p>
+      <p class="hint" data-t="dash.optimize.pick_hint_rules"></p>
+      <p id="opt-empty" class="note warn" hidden></p>
+      <p id="opt-load" class="muted" aria-live="polite"></p>
+      <div id="opt-rows"></div>
+      <p id="opt-hidden" class="hint"></p>
+      <p class="row">
+        <button type="button" id="opt-save" class="primary" disabled data-t="dash.common.save"></button>
+        <button type="button" id="opt-reload" data-t="dash.cand.reload"></button>
+        <span id="opt-save-status" class="status" aria-live="polite"></span>
+      </p>
+      <p id="opt-now" class="hint"></p>
+      <p id="opt-browser-note" class="warn-line strong"></p>
+    </article>
+
+    <article class="card" aria-labelledby="h-opt-prot">
+      <h2 id="h-opt-prot" data-t="dash.protect.title"></h2>
+      <p id="opt-prot-notice" class="note"></p>
+      <div id="opt-prot-body"><p class="muted" data-t="dash.common.loading"></p></div>
+      <h3 class="sub" data-t="dash.protect.extra_title"></h3>
+      <ul id="opt-prot-extra" class="plain-list"></ul>
+      <div class="row">
+        <label for="opt-prot-name" class="sr-only" data-t="dash.protect.name_label"></label>
+        <input type="text" id="opt-prot-name" placeholder="Code.exe" autocomplete="off" spellcheck="false" size="28">
+        <button type="button" id="opt-prot-add" data-t="dash.protect.add_to_protect"></button>
+      </div>
+      <p id="opt-prot-status" class="status" aria-live="polite"></p>
+    </article>
+
+    <article class="card" aria-labelledby="h-opt-runs">
+      <h2 id="h-opt-runs" data-t="dash.optimize.runs_title"></h2>
+      <p class="hint" data-t="dash.optimize.runs_hint"></p>
+      <table class="table" id="opt-runs-table">
+        <thead><tr><th scope="col" data-t="dash.modes.runs_col_start"></th><th scope="col" data-t="dash.optimize.runs_col_step"></th><th scope="col" data-t="dash.modes.runs_col_state"></th><th scope="col" class="num" data-t="dash.modes.runs_col_commit"></th><th scope="col" class="num" data-t="dash.optimize.runs_col_inuse"></th><th scope="col" data-t="dash.optimize.runs_col_after5"></th><th scope="col" data-t="dash.optimize.runs_col_summary"></th></tr></thead>
+        <tbody id="opt-runs-body"><tr><td colspan="7" class="muted" data-t="dash.common.loading"></td></tr></tbody>
+      </table>
+    </article>
+  </section>
+
+  <!-- 저장공간 (R3-T5, F-03) — 스캔 -> 분류 -> 항목 -> 미리보기 -> 확인 -> 결과, 격리 보관함, 클라우드. 대화상자는 열 때만 stor-dialog-host 안에 생긴다 -->
+  <section id="panel-storage" role="tabpanel" aria-labelledby="tab-storage" hidden>
+    <p id="stor-busy" class="note" role="status" hidden></p>
+
+    <article class="card" aria-labelledby="h-stor-trend">
+      <h2 id="h-stor-trend" data-t="dash.storage.trend_title"></h2>
+      <p id="stor-trend" class="big-sm">—</p>
+      <p class="hint" data-t="dash.storage.trend_hint"></p>
+    </article>
+
+    <article class="card" aria-labelledby="h-stor-scan">
+      <h2 id="h-stor-scan" data-t="dash.storage.scan_title"></h2>
+      <p class="hint" data-t="dash.storage.scan_hint"></p>
+      <p class="row">
+        <button type="button" id="stor-scan-rules" class="primary" data-t="dash.storage.scan_btn"></button>
+        <button type="button" id="stor-scan-large" aria-describedby="stor-large-note" data-t="dash.storage.scan_large_btn"></button>
+        <button type="button" id="stor-scan-folder" aria-controls="stor-folder-row" data-t="dash.storage.scan_folder_btn"></button>
+      </p>
+      <p id="stor-large-note" class="hint" data-t="dash.storage.scan_large_hint"></p>
+      <div id="stor-folder-row" class="row" hidden>
+        <label for="stor-folder-path" class="inline" data-t="dash.storage.folder_label"></label>
+        <input type="text" id="stor-folder-path" size="48" autocomplete="off" spellcheck="false" data-t-placeholder="dash.storage.folder_placeholder" aria-describedby="stor-folder-hint">
+        <button type="button" id="stor-folder-go" data-t="dash.storage.folder_go"></button>
+      </div>
+      <p id="stor-folder-hint" class="hint" data-t="dash.storage.folder_hint"></p>
+      <p class="row">
+        <span id="stor-progress" role="status" aria-live="polite"></span>
+        <button type="button" id="stor-cancel" data-t="dash.common.cancel" hidden></button>
+      </p>
+      <p id="stor-scan-status" class="status" aria-live="polite"></p>
+    </article>
+
+    <article id="stor-result-card" class="card" aria-labelledby="h-stor-result" hidden>
+      <h2 id="h-stor-result" data-t="dash.storage.result_title"></h2>
+      <p id="stor-result-note" class="hint" role="status"></p>
+      <p id="stor-trunc-note" class="note warn" hidden></p>
+      <table class="table" id="stor-cat-table">
+        <thead><tr><th scope="col" data-t="dash.storage.cat_col_category"></th><th scope="col" class="num" data-t="dash.storage.cat_col_items"></th><th scope="col" class="num" data-t="dash.storage.cat_col_size"></th><th scope="col" data-t="dash.storage.cat_col_desc"></th></tr></thead>
+        <tbody id="stor-cat-body"></tbody>
+      </table>
+      <p class="hint" data-t="dash.storage.cat_hint"></p>
+      <div id="stor-folder-tools" class="cand-controls" hidden>
+        <label for="stor-rule-cat" class="inline" data-t="dash.storage.rule_cat_label"></label>
+        <select id="stor-rule-cat"></select>
+        <button type="button" id="stor-rule-save" data-t="dash.storage.rule_save"></button>
+        <span id="stor-tools-wds"></span>
+        <span id="stor-tools-status" class="status" aria-live="polite"></span>
+      </div>
+      <h3 class="sub" id="stor-list-title" data-t="dash.storage.list_title"></h3>
+      <p class="row"><button type="button" id="stor-filter-clear" class="linklike" data-t="dash.storage.filter_clear" hidden></button></p>
+      <ul id="stor-item-list" class="cand-list"></ul>
+      <p><button type="button" id="stor-more" data-t="dash.common.more" hidden></button></p>
+      <p class="row">
+        <span id="stor-sel-summary" class="strong-line"></span>
+        <button type="button" id="stor-preview-btn" class="primary" disabled data-t="dash.storage.preview_btn"></button>
+      </p>
+      <p id="stor-preview-status" class="status" aria-live="polite"></p>
+    </article>
+
+    <article id="stor-preview-card" class="card" aria-labelledby="h-stor-preview" hidden>
+      <h2 id="h-stor-preview" data-t="dash.storage.preview_title"></h2>
+      <div id="stor-preview-body"></div>
+      <p class="row">
+        <button type="button" id="stor-prev-root" data-t="dash.storage.prev_root" hidden></button>
+        <button type="button" id="stor-prev-go" class="primary" data-t="dash.storage.prev_go"></button>
+        <button type="button" id="stor-prev-close" data-t="dash.common.close"></button>
+      </p>
+    </article>
+
+    <article id="stor-exec-card" class="card" aria-labelledby="h-stor-exec" hidden>
+      <h2 id="h-stor-exec" data-t="dash.storage.exec_title"></h2>
+      <div id="stor-exec-body" role="status"></div>
+      <p class="row">
+        <button type="button" id="stor-exec-vault" data-t="dash.storage.exec_vault"></button>
+        <button type="button" id="stor-exec-close" data-t="dash.common.close"></button>
+      </p>
+    </article>
+
+    <article id="q-card" class="card" aria-labelledby="h-quar">
+      <h2 id="h-quar" data-t="dash.quarantine.title"></h2>
+      <p class="hint" data-t="dash.quarantine.hint"></p>
+      <p id="q-root" class="hint"></p>
+      <p id="q-detached" class="note warn" role="status" hidden></p>
+      <p id="q-mismatch" class="note warn" role="status" hidden></p>
+      <table class="table" id="q-table">
+        <thead><tr><th scope="col"><span class="sr-only" data-t="dash.quarantine.col_select"></span></th><th scope="col" data-t="dash.quarantine.col_moved"></th><th scope="col" data-t="dash.quarantine.col_origin"></th><th scope="col" class="num" data-t="dash.quarantine.col_size"></th><th scope="col" data-t="dash.quarantine.col_state"></th><th scope="col"><span class="sr-only" data-t="dash.modes.runs_col_action"></span></th></tr></thead>
+        <tbody id="q-body"><tr><td colspan="6" class="muted" data-t="dash.common.loading"></td></tr></tbody>
+      </table>
+      <p><button type="button" id="q-more" data-t="dash.common.more" hidden></button></p>
+      <p class="row">
+        <button type="button" id="q-pick-candidates" disabled data-t="dash.quarantine.pick_candidates"></button>
+        <button type="button" id="q-purge-go" class="danger" disabled data-t="dash.quarantine.purge_go"></button>
+        <button type="button" id="q-check" data-t="dash.quarantine.check"></button>
+        <span id="q-sel-summary" class="strong-line"></span>
+      </p>
+      <p id="q-status" class="status" aria-live="polite"></p>
+    </article>
+
+    <div id="cloud-host"></div>
+    <div id="stor-dialog-host"></div>
+  </section>
+
+  <!-- Windows 설정 (R9-T4) — 틀(범주 줄·검색·항목 표·미리보기)은 winset*.js 가 문구 표의 현재 언어로 만든다. 경고 창은 열 때만 body 에 생긴다 -->
+  <section id="panel-winset" role="tabpanel" aria-labelledby="tab-winset" hidden>
+    <div id="ws-root"></div>
+  </section>
+
+  <!-- 도구 (R12-T6) — 하위 탭 4개(시작 프로그램·예약 작업·기본 앱·이 PC 정보)와 표는 tools*.js 가 문구 표의 현재 언어로 만든다. 확인 창은 열 때만 body 에 생긴다 -->
+  <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" hidden>
+    <div id="tools-root"></div>
+  </section>
+
+  <!-- 내 기기 (R5-T7a) — 이 PC · 새 기기 연결 · 연결된 기기 · 연결 받기. 카드는 peers.js 가 만들고, 대화상자는 열 때만 body 에 생긴다 -->
+  <section id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" hidden>
+  </section>
+
+  <!-- 설정 -->
+  <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <p id="telemetry" class="telemetry" data-t="dash.settings.telemetry"></p>
+
+    <!-- 업데이트 (R6 S6 — 스위치·상태·[지금 확인]·버전 두 줄. 문구 원본 = 03 [R6 S6] 줄) -->
+    <article class="card" id="card-update" aria-labelledby="h-update">
+      <h2 id="h-update" data-t="dash.update.title"></h2>
+      <div class="setting" data-key="update_check_enabled">
+        <label class="check">
+          <input type="checkbox" id="in-update_check_enabled">
+          <span data-t="dash.update.switch_label"></span>
+        </label>
+        <p class="hint" data-t="dash.update.switch_hint"></p>
+        <p class="status" id="st-update_check_enabled" aria-live="polite"></p>
+      </div>
+      <div class="setting">
+        <p class="status" id="upd-status" role="status" aria-live="polite"></p>
+        <p class="status failed" id="upd-notice" role="status" hidden></p>
+        <div id="upd-notes-wrap" hidden>
+          <p class="hint upd-notes-label" id="upd-notes-label"></p>
+          <p class="upd-notes" id="upd-notes"></p>
+        </div>
+        <p class="row">
+          <button type="button" id="upd-check" data-t="dash.update.btn_check"></button>
+          <button type="button" class="primary" id="upd-install" data-t="dash.update.btn_install" hidden></button>
+          <button type="button" id="upd-later" data-t="dash.update.btn_later" hidden></button>
+        </p>
+        <p class="status" id="upd-result" role="status" aria-live="polite"></p>
+        <p class="hint" id="upd-running"></p>
+        <p class="hint" id="upd-installed"></p>
+        <p class="hint" id="upd-elsewhere" hidden></p>
+      </div>
+    </article>
+
+    <!-- 화면 언어(R9-T4, F-36.1)·테마(R13 T-B2, F-39.2)·변경 기록(R9-T4, F-24.11) — 내용은 winset-lang.js·theme-choice.js·winset-history.js 가 문구 표의 현재 언어로 만든다 -->
+    <article class="card" id="card-language"></article>
+    <article class="card" id="card-theme"></article>
+    <article class="card" id="card-winset-history"></article>
+
+    <!-- Windows 설정 점검 (R13 T-P, F-37.2 — 설정 키 settings_drift_watch, 기본 켬. 끄면 되돌려짐 점검·알림 0) -->
+    <article class="card" id="card-drift-watch" aria-labelledby="h-drift-watch">
+      <h2 id="h-drift-watch" data-t="dash.settings.drift_title"></h2>
+      <div class="setting" data-key="settings_drift_watch">
+        <label class="check">
+          <input type="checkbox" id="in-settings_drift_watch">
+          <span data-t="dash.settings.drift_label"></span>
+        </label>
+        <p class="hint" data-t="dash.settings.drift_hint"></p>
+        <p class="status" id="st-settings_drift_watch" aria-live="polite"></p>
+      </div>
+    </article>
+
+    <article class="card" aria-labelledby="h-screen">
+      <h2 id="h-screen" data-t="dash.settings.screen_title"></h2>
+
+      <div class="setting" data-key="capture_exclude">
+        <label class="check">
+          <input type="checkbox" id="in-capture_exclude">
+          <span data-t="dash.settings.capture_label"></span>
+        </label>
+        <p class="hint" data-t="dash.settings.capture_hint"></p>
+        <p class="status" id="st-capture_exclude" aria-live="polite"></p>
+        <p class="note warn" id="capture-warning" data-t="dash.settings.capture_warning" hidden></p>
+      </div>
+
+      <div class="setting" data-key="presentation_mode">
+        <label class="field" for="in-presentation_mode" data-t="dash.settings.presentation_label"></label>
+        <select id="in-presentation_mode">
+          <option value="off" data-t="dash.settings.presentation_off"></option>
+          <option value="on" data-t="dash.settings.presentation_on"></option>
+          <option value="auto_apps" data-t="dash.settings.presentation_auto"></option>
+        </select>
+        <p class="hint" data-t="dash.settings.presentation_hint"></p>
+        <p class="hint" data-t="dash.settings.presentation_hint_auto"></p>
+        <p class="hint" id="presentation-apps">—</p>
+        <p class="status" id="st-presentation_mode" aria-live="polite"></p>
+      </div>
+    </article>
+
+    <article class="card" aria-labelledby="h-bar">
+      <h2 id="h-bar" data-t="dash.settings.bar_title"></h2>
+      <!-- R7 S6 (F-14.1·F-13.1): 모양 = 알약/띠, 모니터 고르기. 목록은 본체 명령 bar.monitors (없으면 주 모니터만) -->
+      <div class="setting" data-key="bar_shape">
+        <div role="radiogroup" id="in-bar_shape" aria-labelledby="h-bar" aria-describedby="bar-shape-hint">
+          <label class="check">
+            <input type="radio" name="bar_shape" value="pill" id="in-bar_shape-pill">
+            <span data-t="dash.settings.shape_pill"></span>
+          </label>
+          <label class="check">
+            <input type="radio" name="bar_shape" value="strip" id="in-bar_shape-strip">
+            <span data-t="dash.settings.shape_strip"></span>
+          </label>
+        </div>
+        <p class="hint" id="bar-shape-hint" data-t="dash.settings.shape_hint"></p>
+        <p class="status" id="st-bar_shape" aria-live="polite"></p>
+      </div>
+      <div class="setting" data-key="bar_monitor">
+        <label class="field" for="in-bar_monitor" data-t="dash.settings.monitor_label"></label>
+        <select id="in-bar_monitor">
+          <option value="primary" data-t="dash.settings.monitor_primary"></option>
+        </select>
+        <label class="check">
+          <input type="checkbox" id="bar-hide-virtual" checked>
+          <span data-t="dash.settings.monitor_hide_virtual"></span>
+        </label>
+        <p class="hint" data-t="dash.settings.monitor_virtual_hint"></p>
+        <p class="hint" id="bar-monitor-note" role="status" aria-live="polite"></p>
+        <p class="status" id="st-bar_monitor" aria-live="polite"></p>
+      </div>
+      <div class="setting" data-key="bar_show_disk">
+        <label class="check">
+          <input type="checkbox" id="in-bar_show_disk">
+          <span data-t="dash.settings.disk_chip_label"></span>
+        </label>
+        <p class="hint" data-t="dash.settings.disk_chip_hint"></p>
+        <p class="status" id="st-bar_show_disk" aria-live="polite"></p>
+      </div>
+    </article>
+
+    <!-- 일정 (R7 S4 — 구글 캘린더 비공개 주소, 읽기 전용. 주소는 저장한 뒤 다시 보여 주지 않는다) -->
+    <article class="card" id="card-calendar" aria-labelledby="h-calendar">
+      <h2 id="h-calendar" data-t="dash.calendar.title"></h2>
+      <p class="hint" data-t="dash.calendar.hint_address"></p>
+      <div class="setting" data-key="calendar_google_enabled">
+        <label class="check">
+          <input type="checkbox" id="in-calendar_google_enabled">
+          <span data-t="dash.calendar.enable_label"></span>
+        </label>
+        <p class="hint" data-t="dash.calendar.enable_hint"></p>
+        <p class="hint" data-t="dash.calendar.proxy_hint"></p>
+        <p class="status" id="st-calendar_google_enabled" aria-live="polite"></p>
+      </div>
+      <div class="setting">
+        <label class="field" for="cal-address" data-t="dash.calendar.address_label"></label>
+        <input type="password" id="cal-address" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <p class="hint" id="cal-saved">—</p>
+        <p class="row">
+          <button type="button" id="cal-save" data-t="dash.common.save"></button>
+          <button type="button" id="cal-clear" data-t="dash.calendar.clear"></button>
+          <button type="button" id="cal-refresh" data-t="dash.calendar.refresh"></button>
+        </p>
+        <p class="status" id="cal-result" role="status" aria-live="polite"></p>
+      </div>
+      <p class="status" id="cal-status" role="status" aria-live="polite">—</p>
+    </article>
+
+    <article class="card" id="set-cloud-card" aria-labelledby="h-set-cloud" hidden>
+      <h2 id="h-set-cloud" data-t="dash.settings.cloud_title"></h2>
+      <p id="set-cloud-none" class="muted"></p>
+    </article>
+
+    <article class="card" aria-labelledby="h-safe">
+      <h2 id="h-safe" data-t="dash.settings.safe_title"></h2>
+      <p id="safe-status">—</p>
+      <p class="hint" data-t="dash.settings.safe_hint"></p>
+      <p><button type="button" id="btn-safe-clear" disabled data-t="dash.settings.safe_clear"></button></p>
+      <p class="status" id="st-safe" aria-live="polite"></p>
+    </article>
+
+    <!-- 문서 (R13 T-P, R-028 Q6 — 앱에 담긴 글을 읽기 전용 대화상자로. 대화상자는 열 때 body 에 생기고 닫으면 DOM 에서 빠진다: docs.js) -->
+    <article class="card" id="card-docs" aria-labelledby="h-docs">
+      <h2 id="h-docs" data-t="dash.settings.docs_title"></h2>
+      <p class="hint" data-t="dash.settings.docs_hint"></p>
+      <p class="row">
+        <button type="button" id="doc-disclaimer" data-doc="disclaimer" data-t="dash.settings.docs_disclaimer"></button>
+        <button type="button" id="doc-privacy" data-doc="privacy" data-t="dash.settings.docs_privacy"></button>
+        <button type="button" id="doc-terms" data-doc="terms" data-t="dash.settings.docs_terms"></button>
+        <button type="button" id="doc-notices" data-doc="notices" data-t="dash.settings.docs_notices"></button>
+      </p>
+    </article>
+  </section>
+
+  <!-- 진단 -->
+  <section id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
+    <article class="card" aria-labelledby="h-self">
+      <h2 id="h-self" data-t="dash.diag.self_title"></h2>
+      <p class="big" id="self-line">—</p>
+      <p id="self-warn" class="note warn" role="alert" hidden></p>
+      <p id="self-detail" class="muted"></p>
+    </article>
+
+    <article class="card" aria-labelledby="h-caps">
+      <h2 id="h-caps" data-t="dash.diag.caps_title"></h2>
+      <p id="caps-summary" class="muted">—</p>
+      <table class="table" id="caps-table">
+        <thead><tr><th scope="col" data-t="dash.diag.caps_col_item"></th><th scope="col" data-t="dash.diag.caps_col_state"></th></tr></thead>
+        <tbody id="caps-body"></tbody>
+      </table>
+    </article>
+
+    <article class="card" aria-labelledby="h-diag-safe">
+      <h2 id="h-diag-safe" data-t="dash.settings.safe_title"></h2>
+      <p id="diag-safe">—</p>
+    </article>
+
+    <article class="card" aria-labelledby="h-coll">
+      <h2 id="h-coll" data-t="dash.diag.coll_title"></h2>
+      <dl class="stats" id="coll-stats"><dt>—</dt><dd>—</dd></dl>
+    </article>
+  </section>
+</main>
+
+<script src="format.js"></script>
+<script src="names.js"></script>
+<script src="bridge.js"></script>
+<script src="dom.js"></script>
+<script src="winset-text.js"></script>
+<script src="i18n-dom.js"></script>
+<script src="theme.js"></script>
+<script src="home.js"></script>
+<script src="agent-sessions.js"></script>
+<script src="history.js"></script>
+<script src="summary.js"></script>
+<script src="modes-info.js"></script>
+<script src="modes-rows.js"></script>
+<script src="modes-runs.js"></script>
+<script src="modes-edit.js"></script>
+<script src="modes-protect.js"></script>
+<script src="modes.js"></script>
+<script src="optimize-list.js"></script>
+<script src="optimize-info.js"></script>
+<script src="optimize.js"></script>
+<script src="storage-text.js"></script>
+<script src="storage-model.js"></script>
+<script src="storage-dialog.js"></script>
+<script src="storage-scan.js"></script>
+<script src="storage-items.js"></script>
+<script src="storage-tools.js"></script>
+<script src="storage-root.js"></script>
+<script src="storage-preview.js"></script>
+<script src="storage-result.js"></script>
+<script src="quarantine.js"></script>
+<script src="quarantine-purge.js"></script>
+<script src="cloud.js"></script>
+<script src="storage.js"></script>
+<script src="winset-model.js"></script>
+<script src="winset-ui.js"></script>
+<script src="winset-warn.js"></script>
+<script src="winset-view.js"></script>
+<script src="winset-preview.js"></script>
+<script src="winset-history.js"></script>
+<script src="winset-drift.js"></script>
+<script src="winset-lang.js"></script>
+<script src="theme-choice.js"></script>
+<script src="winset.js"></script>
+<script src="tools-common.js"></script>
+<script src="tools-startup.js"></script>
+<script src="tools-tasks.js"></script>
+<script src="tools-apps.js"></script>
+<script src="tools-pcinfo.js"></script>
+<script src="tools.js"></script>
+<script src="claude-text.js"></script>
+<script src="claude-dialog.js"></script>
+<script src="claude-diff.js"></script>
+<script src="claude.js"></script>
+<script src="peers-text.js"></script>
+<script src="peers-dialog.js"></script>
+<script src="peers-approve.js"></script>
+<script src="peers-host.js"></script>
+<script src="peers-join.js"></script>
+<script src="peers.js"></script>
+<script src="settings.js"></script>
+<script src="docs.js"></script>
+<script src="update-text.js"></script>
+<script src="update.js"></script>
+<script src="calendar.js"></script>
+<script src="diagnostics.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

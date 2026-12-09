@@ -1,0 +1,641 @@
+{
+  "_about": "본체 응답 모양(R3-D10 유형 스윕) — crates/pcdeck-core/tests/storage_payload_shapes.rs 가 실제 처리기·응답 함수로 만든다. 손으로 고치지 말고 PCDECK_UPDATE_SHAPES=1 로 그 시험을 돌린다. 화면 자기 시험의 가짜 응답은 이 모양을 따라야 한다.",
+  "claude.hook_install": [
+    {
+      "action": "string",
+      "added": [
+        "string"
+      ],
+      "disable_all_hooks_effective": "bool",
+      "legacy_removed": "number",
+      "record": "string",
+      "removed_handlers": "number",
+      "result": "string"
+    }
+  ],
+  "claude.hook_preview": [
+    {
+      "action": "string",
+      "added": [
+        "string"
+      ],
+      "already": [],
+      "branch": "string",
+      "changes": "bool",
+      "disable_all_hooks_user": null,
+      "hunks": [
+        {
+          "line": "number",
+          "op": "string",
+          "text": "string"
+        }
+      ],
+      "legacy_found": "number",
+      "legacy_removed": "number",
+      "original_absent": "bool",
+      "removed_handlers": "number",
+      "token": "string"
+    }
+  ],
+  "claude.hook_remove": [
+    {
+      "action": "string",
+      "added": [],
+      "disable_all_hooks_effective": "bool",
+      "legacy_removed": "number",
+      "record": "string",
+      "removed_handlers": "number",
+      "result": "string"
+    }
+  ],
+  "claude.hook_status": [
+    {
+      "allow_managed_hooks_only": {
+        "managed": null,
+        "user": null
+      },
+      "byte_restore_ready": "bool",
+      "claude_home_found": "bool",
+      "disable_all_hooks": {
+        "effective": "bool",
+        "managed": null,
+        "user": null
+      },
+      "duplicated_events": "number",
+      "events_installed": [
+        "string"
+      ],
+      "events_missing": [
+        "string"
+      ],
+      "hook_exe": "string",
+      "hook_exe_found": "bool",
+      "legacy_count": "number",
+      "managed_read": "string",
+      "planned_events": [
+        "string"
+      ],
+      "problem": null,
+      "problem_code": null,
+      "problem_ko": null,
+      "settings_found": "bool",
+      "signal": {
+        "last_hook_ms": "number",
+        "now_ms": "number",
+        "silent_after_min": "number",
+        "silent_since_ms": null,
+        "verdict": "string"
+      },
+      "state": "string",
+      "temp_left": "bool"
+    }
+  ],
+  "cloud.apply": [
+    {
+      "action_id": "number",
+      "cancelled": "bool",
+      "files_failed": "number",
+      "files_requested": "number",
+      "result": "string",
+      "skipped_pinned": "number",
+      "verify_due_at_ms": "number"
+    }
+  ],
+  "cloud.preview": [
+    {
+      "already_unpinned": "number",
+      "bytes_local": "number",
+      "client_running": "bool",
+      "experimental": "bool",
+      "expires_in_ms": "number",
+      "files_matched": "number",
+      "not_local": "number",
+      "root_id": "number",
+      "skipped_pinned": "number",
+      "token": "string",
+      "trust_level": "string",
+      "unreadable": "number",
+      "warn": [
+        "string"
+      ],
+      "warn_codes": [
+        "string"
+      ],
+      "warn_ko": [
+        "string"
+      ]
+    }
+  ],
+  "cloud.roots": [
+    {
+      "roots": [
+        {
+          "client_running": "bool",
+          "display_name": "string",
+          "display_path": "string",
+          "id": "number",
+          "provider_key": "string",
+          "trust_level": "string"
+        }
+      ]
+    }
+  ],
+  "cloud.verify": [
+    {
+      "due_at_ms": "number",
+      "result": "string",
+      "verified_freed_bytes": null
+    },
+    {
+      "due_at_ms": "number",
+      "message": "string",
+      "message_ko": "string",
+      "result": "string",
+      "verified_freed_bytes": null
+    },
+    {
+      "due_at_ms": null,
+      "message": "string",
+      "message_ko": "string",
+      "result": "string",
+      "verified_freed_bytes": "number"
+    }
+  ],
+  "pairing.approve": [
+    {}
+  ],
+  "pairing.cancel": [
+    {}
+  ],
+  "pairing.current_code": [
+    {
+      "code": "string",
+      "expires_in_ms": "number",
+      "tag": "string",
+      "tailscale": "bool"
+    }
+  ],
+  "pairing.discover": [
+    {
+      "candidates": [
+        {
+          "address": "string",
+          "selectable": "bool",
+          "tag": "string",
+          "warning": "string"
+        }
+      ],
+      "empty_text": "string"
+    }
+  ],
+  "pairing.enter_code": [
+    {}
+  ],
+  "pairing.join": [
+    {
+      "approval": null,
+      "device_id": null,
+      "fail": null,
+      "fail_text": null,
+      "peer": "string",
+      "phase": "string",
+      "shared_address_warning": "bool"
+    }
+  ],
+  "pairing.new_code": [
+    {
+      "code": "string",
+      "expires_in_ms": "number",
+      "tag": "string",
+      "tailscale": "bool"
+    }
+  ],
+  "pairing.reject": [
+    {}
+  ],
+  "pairing.start_host": [
+    {
+      "code": "string",
+      "expires_in_ms": "number",
+      "tag": "string",
+      "tailscale": "bool"
+    }
+  ],
+  "pairing.status": [
+    {
+      "host": {
+        "approval": {
+          "confirm": "string",
+          "default_perm": "string",
+          "my_fingerprint": "string",
+          "peer_app_version": "string",
+          "peer_device_id": "string",
+          "peer_fingerprint": "string",
+          "peer_name": "string",
+          "remaining_ms": "number",
+          "revoked_before_ms": null,
+          "shared_address_warning": "bool"
+        },
+        "expires_in_ms": "number",
+        "last": {
+          "device_id": "string",
+          "result": "string"
+        },
+        "locked_remaining_ms": "number",
+        "phase": "string",
+        "source": "string",
+        "tag": "string",
+        "tailscale": "bool",
+        "wrong_count": "number"
+      },
+      "joiner": {
+        "approval": {
+          "confirm": "string",
+          "default_perm": "string",
+          "my_fingerprint": "string",
+          "peer_app_version": "string",
+          "peer_device_id": "string",
+          "peer_fingerprint": "string",
+          "peer_name": "string",
+          "remaining_ms": "number",
+          "revoked_before_ms": null,
+          "shared_address_warning": "bool"
+        },
+        "device_id": "string",
+        "fail": "string",
+        "fail_text": "string",
+        "peer": "string",
+        "phase": "string",
+        "shared_address_warning": "bool"
+      }
+    }
+  ],
+  "peers.list": [
+    {
+      "devices": [
+        {
+          "address": "string",
+          "allows": {
+            "cleanup": "bool",
+            "power": "bool"
+          },
+          "device_id": "string",
+          "failures": "number",
+          "fingerprint": "string",
+          "is_hq": "bool",
+          "last_error": null,
+          "name": "string",
+          "paired_at_ms": "number",
+          "perm_me_to_peer": "string",
+          "perm_peer_to_me": "string",
+          "revoked_at_ms": "number",
+          "skew_min": null,
+          "status": "string",
+          "transport": "string",
+          "trust_state": "string",
+          "wake": {
+            "elapsed_ms": "number",
+            "outcome": "string",
+            "route": "string"
+          }
+        }
+      ],
+      "listen": {
+        "error": null,
+        "lan_enabled": "bool",
+        "open": "bool",
+        "port": "number"
+      },
+      "self": {
+        "device_id": "string",
+        "fingerprint": "string",
+        "is_hq": "bool",
+        "key_state": "string",
+        "name": "string",
+        "replace_offered": "bool"
+      }
+    }
+  ],
+  "peers.probe_power": [
+    {
+      "powered": "string",
+      "route": "string"
+    }
+  ],
+  "peers.refresh": [
+    {
+      "online": "bool"
+    }
+  ],
+  "peers.replace_key": [
+    {
+      "new_device_id": "string",
+      "revoked": "number"
+    }
+  ],
+  "peers.retry_listen": [
+    {}
+  ],
+  "peers.revoke": [
+    {
+      "changed": "bool"
+    }
+  ],
+  "peers.set_hq": [
+    {}
+  ],
+  "peers.set_lan_listen": [
+    {}
+  ],
+  "peers.set_permission": [
+    {}
+  ],
+  "peers.wake": [
+    {
+      "route": "string"
+    }
+  ],
+  "quarantine.check": [
+    {
+      "detached_rows": "number",
+      "detached_volumes": "number",
+      "details": [],
+      "hash_mismatch": "number",
+      "hashed_bytes": "number",
+      "mismatch_total": "number",
+      "missing_file": "number",
+      "missing_ledger": "number",
+      "noted": "number",
+      "purge_candidates": "number"
+    }
+  ],
+  "quarantine.list": [
+    {
+      "rows": [
+        {
+          "detached": null,
+          "detached_ko": null,
+          "display_quarantine_path": "string",
+          "is_directory": "bool",
+          "item_id": "number",
+          "ledger_id": "number",
+          "moved_at_ms": "number",
+          "note": null,
+          "original_path": "string",
+          "purge_candidate": "bool",
+          "purgeable": "bool",
+          "purged_at_ms": null,
+          "restorable": "bool",
+          "restore_path": null,
+          "restored_at_ms": null,
+          "retention_until_ms": "number",
+          "root_label": "string",
+          "same_volume": "bool",
+          "short_original_path": "string",
+          "short_restore_path": null,
+          "size_bytes": "number",
+          "state": "string",
+          "volume_attached": "bool"
+        }
+      ],
+      "total": "number"
+    }
+  ],
+  "quarantine.purge": [
+    {
+      "partial": "number",
+      "purged": "number"
+    }
+  ],
+  "quarantine.purge_preview": [
+    {
+      "bytes": "number",
+      "confirm_text": "string",
+      "confirm_text_ko": "string",
+      "count": "number",
+      "expires_in_ms": "number",
+      "token": "string"
+    }
+  ],
+  "quarantine.restore": [
+    {
+      "ledger_id": "number",
+      "note": null,
+      "renamed": "bool",
+      "restore_path": "string",
+      "state": "string"
+    }
+  ],
+  "quarantine.roots": [
+    {
+      "candidates": [
+        {
+          "free_bytes": "number",
+          "kind": "string",
+          "mount": "string",
+          "needs_confirm_removable": "bool",
+          "recommended": "bool",
+          "same_as_profile": "bool",
+          "suggested_path": "string",
+          "volume_id": "string",
+          "warn": [
+            "string"
+          ],
+          "warn_codes": [
+            "string"
+          ],
+          "warn_ko": [
+            "string"
+          ]
+        }
+      ],
+      "current": {
+        "problem": null,
+        "problem_ko": null,
+        "state": "string",
+        "usable": "bool",
+        "value": "string"
+      },
+      "quarantine_root": {
+        "problem": null,
+        "problem_ko": null,
+        "state": "string",
+        "usable": "bool",
+        "value": "string"
+      }
+    }
+  ],
+  "storage.cancel": [
+    {
+      "was_running": "bool"
+    }
+  ],
+  "storage.execute": [
+    {
+      "scan_id": "number"
+    }
+  ],
+  "storage.items": [
+    {
+      "categories": [
+        {
+          "bytes": "number",
+          "category": "string",
+          "count": "number"
+        }
+      ],
+      "category_totals": [
+        {
+          "category": "string",
+          "item_count": "number",
+          "size_bytes": "number"
+        }
+      ],
+      "disk_trend": {
+        "change_bytes": "number",
+        "days": "number",
+        "delta_bytes": "number",
+        "now_free_bytes": "number",
+        "now_ts_ms": "number",
+        "then_free_bytes": "number",
+        "then_ts_ms": "number"
+      },
+      "items": [
+        {
+          "category": "string",
+          "display_path": "string",
+          "error_detail": null,
+          "executed_action": null,
+          "executed_at_ms": null,
+          "experimental": "bool",
+          "explanation": "string",
+          "explanation_ko": "string",
+          "id": "number",
+          "is_directory": null,
+          "item_count": null,
+          "item_id": "number",
+          "last_modified_at_ms": "number",
+          "ledger_id": null,
+          "link_inside": "bool",
+          "proposed_action": "string",
+          "recommended": "bool",
+          "result": null,
+          "root_label": "string",
+          "rule_id": "number",
+          "rule_key": "string",
+          "selectable": "bool",
+          "short_path": "string",
+          "size_bytes": "number",
+          "stored_age_hours": null
+        }
+      ],
+      "scan": {
+        "bytes_seen": "number",
+        "finished_at_ms": "number",
+        "id": "number",
+        "item_count": "number",
+        "scope": "string",
+        "started_at_ms": "number",
+        "status": "string",
+        "truncated": "bool"
+      },
+      "total_count": "number",
+      "truncated": "bool"
+    },
+    {
+      "disk_trend": {
+        "change_bytes": "number",
+        "days": "number",
+        "delta_bytes": "number",
+        "now_free_bytes": "number",
+        "now_ts_ms": "number",
+        "then_free_bytes": "number",
+        "then_ts_ms": "number"
+      }
+    }
+  ],
+  "storage.preview": [
+    {
+      "expires_in_ms": "number",
+      "items": [
+        {
+          "disposition": "string",
+          "item_count": null,
+          "item_id": "number",
+          "reversible": "bool",
+          "rule_key": "string",
+          "same_volume": "bool",
+          "size_bytes": "number",
+          "warn": [
+            "string"
+          ],
+          "warn_codes": [
+            "string"
+          ],
+          "warn_ko": [
+            "string"
+          ]
+        }
+      ],
+      "needs_quarantine_root": "bool",
+      "quarantine_root_problem": null,
+      "quarantine_root_problem_ko": null,
+      "scan_id": "number",
+      "token": "string",
+      "totals": {
+        "bytes": "number",
+        "count": "number",
+        "freed_now_bytes": "number",
+        "irreversible_count": "number"
+      },
+      "vault_warn": [],
+      "vault_warn_codes": [],
+      "vault_warn_ko": []
+    }
+  ],
+  "storage.rule_add": [
+    {
+      "rule_id": "number"
+    }
+  ],
+  "storage.scan": [
+    {
+      "scan_id": "number"
+    }
+  ],
+  "storage.status": [
+    {
+      "available": "bool",
+      "bytes_seen": "number",
+      "cancel_requested": "bool",
+      "entries_seen": "number",
+      "item_count": "number",
+      "job": null,
+      "last": {
+        "exec": {
+          "bytes_total": "number",
+          "changed_count": "number",
+          "failed_count": "number",
+          "locked_count": "number",
+          "ok_count": "number",
+          "recycle_remaining_bytes": "number",
+          "refused_count": "number",
+          "skipped_count": "number"
+        },
+        "finished_at_ms": "number",
+        "job": "string",
+        "message": null,
+        "message_ko": null,
+        "outcome": "string",
+        "scan_id": "number"
+      },
+      "scan_id": null,
+      "started_at_ms": null,
+      "truncated": "bool",
+      "unavailable": null,
+      "unavailable_ko": null,
+      "windirstat_available": "bool",
+      "windirstat_installed": "bool"
+    }
+  ]
+}

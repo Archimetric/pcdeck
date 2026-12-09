@@ -1,0 +1,19 @@
+{
+  "_comment": "양성 대조군 - 허용 라이선스만 있는 가짜 cargo metadata. check_licenses.py 가 통과(0)해야 한다. 모든 패키지는 허구다.",
+  "workspace_members": ["app 0.1.0 (path+file:///fake/app)"],
+  "packages": [
+    {"id": "app 0.1.0 (path+file:///fake/app)", "name": "app", "version": "0.1.0", "license": "LicenseRef-proprietary", "manifest_path": "/fake/app/Cargo.toml", "authors": []},
+    {"id": "ok-mit 1.0.0", "name": "ok-mit", "version": "1.0.0", "license": "MIT", "manifest_path": "/fake/none/Cargo.toml", "authors": ["Fake Author <fake@example.invalid>"]},
+    {"id": "ok-unicode 1.0.0", "name": "ok-unicode", "version": "1.0.0", "license": "(MIT OR Apache-2.0) AND Unicode-3.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "ok-build 1.0.0", "name": "ok-build", "version": "1.0.0", "license": "MIT OR Apache-2.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []}
+  ],
+  "resolve": {
+    "nodes": [
+      {"id": "app 0.1.0 (path+file:///fake/app)", "deps": [
+        {"pkg": "ok-mit 1.0.0", "dep_kinds": [{"kind": null}]},
+        {"pkg": "ok-unicode 1.0.0", "dep_kinds": [{"kind": null}]},
+        {"pkg": "ok-build 1.0.0", "dep_kinds": [{"kind": "build"}]}
+      ]}
+    ]
+  }
+}

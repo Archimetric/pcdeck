@@ -1,0 +1,84 @@
+[package]
+name = "pcdeck"
+description = "pcdeck executable: bar, panel, tray, dashboard (R1-T3 onward)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pcdeck"
+path = "src/main.rs"
+
+[dependencies]
+pcdeck-core = { path = "../pcdeck-core" }
+# R1-T3: 막대·패널·트레이·전역 단축키는 Win32 + GDI 로 직접 그린다(README "막대 그리기 방식").
+# 기능(features)만 더했다 — 새 크레이트는 없다(Cargo.lock 변화 없음).
+#   Graphics_Gdi        막대·패널 그리기, 둥근 창 영역, 모니터 정보
+#   UI_WindowsAndMessaging  창·타이머·메뉴·아이콘·캡처 제외(SetWindowDisplayAffinity)
+#   UI_HiDpi            Per-Monitor V2, 모니터별 DPI
+#   UI_Shell            트레이 아이콘(Shell_NotifyIconW), 전체 화면 감지(SHQueryUserNotificationState)
+#   UI_Input_KeyboardAndMouse  전역 단축키(RegisterHotKey), 포인터 벗어남(TrackMouseEvent)
+#   System_Threading + Security  단일 인스턴스 이름 있는 뮤텍스(CreateMutexW 가 SECURITY_ATTRIBUTES 를 요구)
+#   System_LibraryLoader  GetModuleHandleW
+#   System_Console      명령줄에서 실행했을 때 안내 문구를 부모 콘솔에 출력
+#   System_Diagnostics_Debug  SetErrorMode (Windows 오류 대화 상자 끔 — 모달 창 금지)
+# R1-T5: 대시보드(WebView2) 호스트. 기능만 더했다 — 새 크레이트 없음.
+#   System_Com  CoInitializeEx(STA, WebView2 필수) + IStream(자원 응답) — webview2-com 이 이미 같은 기능을 켠다
+# R7-S0: 덱(펼침 패널)의 링 게이지·추이 선·둥근 타일. 기능만 더했다 — 새 크레이트 없음(Cargo.lock 변화 없음).
+#   Graphics_GdiPlus  안티에일리어싱 원호·꺾은선·둥근 사각형·알파 색(GDI+ flat API, `src/gfx.rs`). 글자는 GDI 그대로
+# R7-S6: 막대 모니터 고르기(F-13.1). 기능만 더했다 — 새 크레이트 없음(Cargo.lock 변화 없음).
+#   Devices_Display  QueryDisplayConfig·DisplayConfigGetDeviceInfo — 표시 경로 출력 방식이 INDIRECT_VIRTUAL 인 모니터를 "가상 디스플레이"로
+#                    판정(목록 숨기기용, `src/bar/monitor.rs`). 읽기만 — 표시 설정을 바꾸는 SetDisplayConfig 는 쓰지 않는다
+#   (띠의 AppBar `SHAppBarMessage` 는 이미 켠 UI_Shell 에 있다)
+# R7-S7: 나의 기록 CSV 내보내기(F-11.2). 기능만 더했다 — 새 크레이트 없음(Cargo.lock 변화 없음). `src/dashboard/history_job.rs`.
+#   UI_Shell_Common  IFileDialog::SetFileTypes 의 COMDLG_FILTERSPEC(표준 저장 대화상자 형식 칸 "CSV 파일 (*.csv)")
+#                    — IFileSaveDialog·FileSaveDialog·FOS_* 자체는 이미 켠 UI_Shell 에 있다
+#   System_Time      GetDynamicTimeZoneInformation·SystemTimeToTzSpecificLocalTimeEx·FileTimeToSystemTime·SystemTimeToFileTime
+#                    — CSV `time_local` 칸(그 시각의 일광 절약 규칙으로 현지 시각). 읽기만
+windows = { workspace = true, features = [
+  "Win32_Devices_Display",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_GdiPlus",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_LibraryLoader",
+  # R6 S5: `--uninstall-cleanup` 의 HKCU Run 값 읽기·삭제(`src/app/uninstall_cleanup.rs`). 코어가 이미 켠 기능이라 통합으로
+  # 쓰이고 있었다 — 앱이 쓰는 것을 명시(새 크레이트 없음, Cargo.lock 변화 없음)
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_System_Time",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+webview2-com = { workspace = true }
+
+# R5-T7c 시험 전용 기능 — 한 PC 두 인스턴스 화면 시험(PAIRING-SPEC §19). 코어의 같은 이름 기능을 켜고(루프백 허용·소켓 관문·
+# 시험 하네스·주입 시작 `PeerService::start_with`), 앱은 **시험 모드일 때만** 루프백 주소로 내 기기를 시작한다
+# (`src/app/startup/peers_loopback.rs`). 기본 기능 아님 — release 결과물에 흔적이 없어야 한다(`tools/check_forbidden_calls.py`).
+# 빌드: `cargo build -j 2 -p pcdeck --features test-loopback` (새 크레이트 없음 — Cargo.lock 변화 없음).
+# R7 S4 시험 전용 기능 `test-calendar` — 코어의 같은 이름 기능(캘린더 가짜 가져오기·시계 주입 `CalendarHandle::start_injected`)을 켜는
+# 통과 선언. 앱은 **시험 모드일 때만** 가짜 가져오기로 캘린더를 시작하고 시험 명령 `calendar inject <파일>` 을 받는다(`src/calendar_ui.rs`).
+# 기본 기능 아님 — release 결과물에 흔적이 없어야 한다(`tools/check_forbidden_calls.py --exe`). 빌드: `cargo build -j 2 -p pcdeck --features test-calendar`.
+[features]
+default = []
+test-loopback = ["pcdeck-core/test-loopback"]
+test-calendar = ["pcdeck-core/test-calendar"]
+# R6 S6 시험 전용 — 코어 업데이트 채널의 시험 공개 키·주입 전송자(`tests/r6/s6_update.py`). release 에 흔적 0(`build_release.py` 시험 공개 키 바이너리 검사)
+test-keys = ["pcdeck-core/test-keys"]
+# R9-T4 시험 전용 — 코어 Windows 설정 엔진의 가짜 뒷단(메모리 레지스트리)을 켜서, 앱이 **시험 모드일 때** 그것으로 엔진을 만든다(`src/dashboard/winset_job.rs`).
+# 기능이 없는 빌드의 시험 모드는 아무것도 읽지도 쓰지도 않는 뒷단 + 빈 카탈로그다. 어느 쪽이든 시험 모드에서는 실제 레지스트리 뒷단이 만들어지지 않는다.
+# 기본 기능 아님 — release 결과물에 흔적이 없어야 한다(코어의 `PCDECK_TEST_WINSET_BUILD` 표식 — `tools/build_release.py` 검사). 빌드: `cargo build -j 1 -p pcdeck --features test-winset`.
+test-winset = ["pcdeck-core/test-winset"]
+
+# 앱 단위 시험(`cargo test -p pcdeck`)이 가짜 뒷단(시험 빌드 전용)으로 `winset.*` 응답 모양을 만든다 — 코어가 자기 자신에게 하는 것과 같은 방식.
+# 외부 크레이트가 아니라 이 저장소의 코어다(Cargo.lock 에 새 항목 없음). 개발 의존성은 release 빌드에 들어가지 않는다.
+[dev-dependencies]
+pcdeck-core = { path = "../pcdeck-core", features = ["test-winset"] }

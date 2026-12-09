@@ -1,0 +1,283 @@
+[package]
+name = "pcdeck-core"
+description = "pcdeck core: types, settings, DB, event_log, hand-written JSON, IF-09 messages, resource collector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+rusqlite = { workspace = true }
+# 운영 데이터 폴더를 환경 변수가 아니라 OS 의 알려진 폴더(SHGetKnownFolderPath)로 구한다.
+# 시험이 LOCALAPPDATA 를 바꿔도 운영 경로 판정이 속지 않게 하기 위해서다(03 §8.2 #2).
+#
+# R1-T2 자원 수집기가 더한 feature (collector/ 가 쓰는 API 와 1:1):
+#   Win32_System_ProcessStatus        GetPerformanceInfo(커밋·가용 메모리), K32GetProcessMemoryInfo, K32QueryWorkingSet
+#   Win32_System_SystemInformation    GetSystemWindowsDirectoryW(시스템 드라이브), GetSystemTimeAsFileTime
+#   Win32_System_Threading            GetSystemTimes(CPU), OpenProcess/GetProcessTimes/GetProcessHandleCount, GetActiveProcessorCount
+#   Win32_Storage_FileSystem          GetDiskFreeSpaceExW
+#   Win32_System_Performance          PDH(PdhAddEnglishCounterW 등) — E1 계측 5종
+#   Win32_System_Diagnostics_ToolHelp CreateToolhelp32Snapshot(프로세스 목록)
+#   Win32_System_Power                GetSystemPowerStatus(배터리 여부)
+#   Win32_NetworkManagement_IpHelper  GetIfTable2(물리 어댑터 판별 — 가상 어댑터 이중 합산 방지)
+#   Win32_NetworkManagement_Ndis      MIB_IF_ROW2 필드 형식
+#
+# R2-T2 모드 엔진이 더한 feature (modes/win/ 가 쓰는 API 와 1:1):
+#   Win32_UI_WindowsAndMessaging      EnumWindows/GetWindowThreadProcessId/IsWindowVisible/GetWindow(GW_OWNER)/PostMessageW(WM_CLOSE)
+#   Win32_System_Registry             PowerEnumerate/PowerGetActiveScheme/PowerSetActiveScheme 의 HKEY 인자 형식(값은 늘 NULL)
+#   (이미 있는 feature 로 쓰는 것: Win32_System_Threading = SetProcessInformation(ProcessPowerThrottling)·
+#    Get/SetPriorityClass·WaitForSingleObject·QueryFullProcessImageNameW, Win32_System_Power = SetThreadExecutionState)
+#
+# R2-T1 보호 판정이 더한 feature (protect/ 가 쓰는 API 와 1:1, 모두 읽기·조회 전용):
+#   Win32_Media_Audio                 IMMDeviceEnumerator/IMMEndpoint/IAudioSessionManager2/IAudioSessionControl2 (WASAPI 세션 열거)
+#   Win32_System_Com_StructuredStorage, Win32_System_Variant
+#                                     IMMDevice::Activate 의 PROPVARIANT 인자 형식(값은 늘 None) — windows 크레이트가 이 둘을 요구
+#   Win32_Media_MediaFoundation       IMFSensorActivityMonitor 계열(카메라 스트리밍 중 — 함수는 동적 적재)
+#   Win32_System_LibraryLoader        LoadLibraryExW(시스템 폴더만)/GetProcAddress — mfsensorgroup.dll 이 없는 Windows N 에서도 시작되게
+#
+# R2c-T2 일괄 최적화 ① 이 더한 feature (modes/win/trim.rs·owner.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 —
+# 같은 windows 크레이트의 기능 표시만. 앱 크레이트(pcdeck)는 Win32_Security 를 이미 켜 두었다):
+#   Win32_System_Memory               작업 집합 줄이기 호출 1개(modes/win/trim.rs — 금지 호출 검사의 허용 위치)
+#   Win32_Security                    OpenProcessToken 의 TOKEN_ACCESS_MASK·GetTokenInformation(TokenUser)·EqualSid
+#                                     — ① 대상 조건 "현재 사용자 소유"(읽기 전용)
+#
+# R3-T0 저장공간 기반이 더한 feature (storage/fsops/ 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows
+# 크레이트의 기능 표시만, 전부 읽기·조회):
+#   Win32_Security_Cryptography       BCryptOpenAlgorithmProvider/CreateHash/HashData/FinishHash (fsops/hash.rs — SHA-256)
+#   Win32_System_IO                   DeviceIoControl (fsops/volume.rs — 버스 종류 조회 1곳)
+#   Win32_System_Ioctl                IOCTL_STORAGE_QUERY_PROPERTY·STORAGE_PROPERTY_QUERY·STORAGE_DEVICE_DESCRIPTOR
+#   (이미 있는 feature 로 쓰는 것: Win32_Storage_FileSystem = FindFirstFileExW·GetFileInformationByHandleEx·
+#    GetCompressedFileSizeW·볼륨 함수·GetDriveTypeW, Win32_System_LibraryLoader = ntdll 의 자리표시자 노출 함수 찾기)
+#
+# R3-T2 클라우드가 더한 feature (cloud/ 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트의 기능 표시만):
+#   Win32_Security_Authorization      ConvertSidToStringSidW (cloud/registry.rs — 현재 사용자 SID 문자열. SyncRootManager 의
+#                                     `UserSyncRoots` 값 이름이 사용자 SID 문자열이라 필요, 읽기 전용)
+#   (이미 있는 feature 로 쓰는 것: Win32_System_Registry = RegOpenKeyExW·RegEnumKeyExW·RegGetValueW·RegCloseKey(읽기만),
+#    Win32_Security + Win32_System_Threading = OpenProcessToken·GetTokenInformation(TokenUser),
+#    Win32_Storage_FileSystem = 온라인 전용 속성 쓰기 1곳(cloud/online_only.rs — D-9 허용 위치))
+#
+# R4-T2 훅 수신기·설치 토큰이 더한 feature (claude/receiver/·claude/token.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 —
+# 같은 windows 크레이트의 기능 표시만):
+#   Win32_System_Pipes                CreateNamedPipeW·ConnectNamedPipe·DisconnectNamedPipe·WaitNamedPipeW·
+#                                     GetNamedPipeServerProcessId (이름 있는 파이프 서버·중계기 쪽 클라이언트, MASTERPLAN-R4 D-2)
+#   (이미 있는 feature 로 쓰는 것: Win32_Security_Cryptography = CryptProtectData/CryptUnprotectData(DPAPI)·BCryptGenRandom,
+#    Win32_Security_Authorization = ConvertStringSecurityDescriptorToSecurityDescriptorW(SDDL → 보안 기술자)·SetNamedSecurityInfoW,
+#    Win32_Security = GetSecurityDescriptorDacl·GetTokenInformation(TokenUser)·EqualSid, Win32_System_IO = OVERLAPPED·
+#    GetOverlappedResult·CancelIoEx, Win32_System_Threading = CreateEventW·WaitForMultipleObjects·OpenProcess(Token),
+#    Win32_Storage_FileSystem = CreateFileW·ReadFile·WriteFile)
+#
+# R5-T4 상대가 준 글자 정규화가 더한 feature (peers/text.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows
+# 크레이트의 기능 표시만. Cargo.lock 변화 없음):
+#   Win32_Globalization               NormalizeString(NormalizationC, …) — PAIRING-SPEC §21 ② NFC (std 에 정규화기가 없고 새 크레이트는
+#                                     제품 소유자 결재 대상. learn.microsoft.com nf-winnls-normalizestring 대조 2026-11-18)
+#   (이미 있는 feature 로 쓰는 것 — peers/keys.rs: Win32_Security_Cryptography = CryptProtectData/CryptUnprotectData(DPAPI),
+#    Win32_Security·Win32_Security_Authorization = SDDL 보안 기술자·SetNamedSecurityInfoW, Win32_Storage_FileSystem = CreateFileW·
+#    WriteFile·FlushFileBuffers)
+#
+# R5-T5 전송·발견이 더한 feature (peers/net/ 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트의 기능 표시만.
+# Cargo.lock 변화 없음):
+#   Win32_Networking_WinSock          WSAStartup·WSASocketW(WSA_FLAG_OVERLAPPED)·setsockopt(IPV6_V6ONLY·SO_EXCLUSIVEADDRUSE·
+#                                     SO_BROADCAST)·bind·listen·WSAIoctl(SIO_UDP_CONNRESET·SIO_UDP_NETRESET = FALSE)·WSAPoll·
+#                                     ioctlsocket(FIONBIO)·connect·getsockopt(SO_ERROR)·closesocket — PAIRING-SPEC §4.1 "수신 소켓
+#                                     직접 생성"(std `TcpListener::bind` 는 bind 전 옵션을 걸 수 없다). GetAdaptersAddresses 의
+#                                     SOCKET_ADDRESS 형식도 이 기능이 있어야 열린다. learn.microsoft.com 대조 2026-11-18(net/mod.rs 머리 주석)
+#   (이미 있는 feature 로 쓰는 것: Win32_NetworkManagement_IpHelper = GetAdaptersAddresses·GetIfEntry2(ConnectorPresent)·
+#    시험 하네스의 GetExtendedTcpTable/GetExtendedUdpTable(자기 PID 소켓 목록 — 읽기만), Win32_NetworkManagement_Ndis =
+#    IF_OPER_STATUS·NET_LUID_LH, Win32_System_SystemInformation = GetTickCount64(단조 시계))
+#
+# R7 S2 음악이 더한 feature (media/gsmtc.rs 가 쓰는 WinRT API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트의 기능 표시만.
+# windows 0.62.2 는 windows-future·windows-collections 를 늘 의존하므로 Cargo.lock 변화 없음):
+#   Media_Control                     GlobalSystemMediaTransportControlsSessionManager(RequestAsync·GetCurrentSession·GetSessions·
+#                                     CurrentSessionChanged/SessionsChanged)·…Session(SourceAppUserModelId·GetPlaybackInfo·
+#                                     TryGetMediaPropertiesAsync·GetTimelineProperties·TrySkipPrevious/TryTogglePlayPause/
+#                                     TrySkipNextAsync·세 변경 이벤트) — F-10.3 재생 세션 읽기·누르기. 이 기능이 Media 를 끌어온다.
+#   Foundation                        TypedEventHandler(이벤트 처리기)·TimeSpan·DateTime(타임라인) — learn.microsoft.com
+#                                     Windows.Media.Control 대조 2026-11-19(media/gsmtc.rs 머리 주석)
+#   (이미 있는 feature 로 쓰는 것: Win32_System_Com = CoInitializeEx(COINIT_MULTITHREADED)/CoUninitialize — 작업 스레드 MTA,
+#    Win32_Globalization = NormalizeString(곡 제목 NFC), Win32_System_SystemInformation = GetLocalTime(R7 S3 예약의 현지 시각))
+#
+# R7 S4 구글 캘린더 읽기가 더한 feature (calendar/fetch.rs 한 파일이 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트의
+# 기능 표시만. 기능 표시는 Cargo.lock 을 바꾸지 않는다):
+#   Win32_Networking_WinHttp          WinHTTP 동기 GET 한 번 — 세션 열기·연결·요청 열기·옵션(넘김 정책 never·쿠키/자동 인증 끔·
+#                                     자동 로그온 HIGH·TLS 1.2/1.3·연결 재시도 1·머리말/받기 시간 제한)·단계 시간 제한·보내기·응답 받기·
+#                                     상태 번호 읽기·본문 읽기·핸들 닫기(SPEC-R7 S4 §4.5). 함수 이름은 이 주석에 쓰지 않는다 — 금지 호출
+#                                     검사의 네트워크 묶음이 허용 위치(calendar/fetch.rs) 밖의 이름을 주석까지 잡는다. learn.microsoft.com
+#                                     대조 2026-11-19(fetch.rs 머리 주석)
+#   (이미 있는 feature 로 쓰는 것: Win32_Globalization = ICU 상수(UCAL_*) — 함수는 icu.dll 에서 동적으로 찾는다(calendar/tz.rs:
+#    windows 바인딩은 icuin.dll 에 정적으로 묶여 CoInitializeEx 가 필요하고 그 DLL 이 없으면 앱이 시작하지 못한다),
+#    Win32_System_LibraryLoader = 시스템 폴더 한정 동적 적재, Win32_Security_Cryptography = DPAPI(calendar/secret.rs))
+#
+# R12-T4 이 PC 정보가 더한 feature (tools/pcinfo/gpu.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트(=0.62.2)의
+# 기능 표시만):
+#   Win32_Graphics_Dxgi               IDXGIFactory1::EnumAdapters1·IDXGIAdapter1::GetDesc1·DXGI_ADAPTER_DESC1·DXGI_ADAPTER_FLAG_SOFTWARE —
+#                                     GPU 이름·전용 메모리(읽기만). `CreateDXGIFactory1` 은 가져오기 표에 올리지 않고 시스템 폴더에서
+#                                     동적으로 찾는다(앱 시작 때 dxgi.dll 이 따라 올라오지 않게 — calendar/tz.rs 와 같은 방식)
+#   (이미 있는 feature 로 쓰는 것: Win32_System_Registry = RegGetValueW(HKLM 읽기만 — CPU 이름·Windows 판), Win32_System_SystemInformation =
+#    GlobalMemoryStatusEx·GetComputerNameExW·GetSystemFirmwareTable(일련번호), Win32_Storage_FileSystem = GetLogicalDrives·GetDriveTypeW·
+#    GetDiskFreeSpaceExW·GetVolumeInformationW(고정 드라이브만), Win32_System_Threading = GetActiveProcessorCount,
+#    Win32_System_LibraryLoader = 시스템 폴더 한정 동적 적재. Cargo.lock 변화 없음.)
+#
+# R12-T1 시작 프로그램이 더한 feature (tools/startup/backend_win*.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트
+# (=0.62.2)의 기능 표시만. Cargo.lock 변화 없음):
+#   Win32_System_Environment          ExpandEnvironmentStringsW — 명령줄·바로 가기 대상의 %변수% 펼치기(보호 후보 M-5 ①)
+#   Win32_UI_Shell_Common             ITEMIDLIST — SHParseDisplayName·SHOpenFolderAndSelectItems·ILFree([파일 위치 열기] = 폴더를 열어 선택만,
+#                                     파일 실행 없음, L-4)
+#   (이미 있는 feature 로 쓰는 것: Win32_UI_Shell = CommandLineToArgvW(protect/static_judge.rs)·IShellLinkW·ShellLink·SLGP_RAWPATH·
+#    SHGetKnownFolderPath(FOLDERID_Startup·CommonStartup·Profile), Win32_System_Com = CoInitializeEx·CoCreateInstance·IPersistFile·STGM_READ·
+#    CoTaskMemFree, Win32_System_Registry = RegOpenKeyExW(읽기)·RegEnumValueW·RegCreateKeyExW·RegSetValueExW(HKCU StartupApproved 두 곳),
+#    Win32_Storage_FileSystem = GetDriveTypeW·GetFileVersionInfoSizeW·GetFileVersionInfoW·VerQueryValueW·IShellLinkW::GetPath 의
+#    WIN32_FIND_DATAW, Win32_System_SystemInformation = GetSystemDirectoryW·GetWindowsDirectoryW, Win32_Foundation = LocalFree)
+#
+# R12-T3 기본 앱 제거가 더한 feature (tools/apps/backend_win.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트
+# (=0.62.2)의 기능 표시만. windows 0.62.2 는 windows-future·windows-collections 를 늘 의존하므로 Cargo.lock 변화 없음):
+#   ApplicationModel                  Package(Id·DisplayName·PublisherDisplayName·IsFramework·IsResourcePackage·IsBundle·SignatureKind·
+#                                     InstalledPath)·PackageId(FullName·FamilyName·Version)·PackageSignatureKind — 목록 조건(D-3, 읽기만)
+#   Management_Deployment             PackageManager(FindPackagesByUserSecurityId("") = 지금 사용자 패키지·RemovePackageAsync(fullName) — 옵션
+#                                     없는 겹지정만, 지금 사용자 몫 제거 1곳)
+#   System                            Launcher::LaunchUriAsync — [스토어에서 다시 받기] 의 Store 링크 열기(D-9 · L-3, 파일 실행 없음)
+#   Win32_Storage_Packaging_Appx      GetPackageFullName(프로세스 핸들) — 실행 중 검사(D-2, 읽기만)
+#   (이미 있는 feature 로 쓰는 것: Foundation = Uri, Win32_System_Com = CoInitializeEx(MTA)·CoIncrementMTAUsage(media::gsmtc::ComMta 재사용),
+#    Win32_System_Diagnostics_ToolHelp = 프로세스 목록(collector::processes::enumerate 재사용), Win32_System_Threading = OpenProcess
+#    (PROCESS_QUERY_LIMITED_INFORMATION), Win32_Foundation = CloseHandle, Win32_Storage_FileSystem = GetDriveTypeW(고정 드라이브 확인))
+#
+# R12-T2 예약 작업이 더한 feature (tools/tasks/backend_win.rs 가 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트
+# (=0.62.2)의 기능 표시만. Cargo.lock 변화 없음):
+#   Win32_System_TaskScheduler        ITaskService(Connect·GetFolder·NewTask)·ITaskFolder(GetFolders·GetTasks(TASK_ENUM_HIDDEN)·GetTask·DeleteTask·
+#                                     RegisterTask(TASK_VALIDATE_ONLY 검증만)·RegisterTaskDefinition(TASK_CREATE, 빈 사용자·암호))·IRegisteredTask(Run·Stop·
+#                                     put_Enabled·Xml·Definition·상태 읽기)·ITaskDefinition(put_XmlText)·IPrincipal·IRegistrationInfo·IExecAction·ITrigger·
+#                                     ITaskSettings(Hidden) — F-32 열거·동작·보관·되돌리기
+#   Win32_System_Ole                  위 인터페이스 대부분의 바인딩이 이 기능을 요구한다(windows 크레이트의 cfg — VARIANT 인자 형식, 기능 표시만)
+#   Win32_Security_Authentication_Identity
+#                                     GetUserNameExW(NameSamCompatible) — 내 작업 판정의 로컬 이름 형식(M-2 ① — 네트워크 조회 없음)
+#   (이미 있는 feature 로 쓰는 것: Win32_Security_Authorization = ConvertStringSidToSidW, Win32_Security = EqualSid·토큰 사용자 SID
+#    (claude::receiver::sec::current_user 재사용), Win32_System_Com = CoCreateInstance·MTA(media::gsmtc::ComMta 재사용), Win32_System_Variant =
+#    VARIANT, Win32_Foundation = LocalFree·VARIANT_BOOL, Win32_System_Environment = ExpandEnvironmentStringsW(시작 프로그램 뒷단 재사용),
+#    Win32_Security_Cryptography = SHA-256(storage::fsops::hash — 보관 파일 이름))
+windows = { workspace = true, features = [
+  "ApplicationModel",
+  "Foundation",
+  "Management_Deployment",
+  "System",
+  "Media_Control",
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Dxgi",
+  "Win32_Media_Audio",
+  "Win32_Media_MediaFoundation",
+  "Win32_Security",
+  "Win32_Security_Authentication_Identity",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_TaskScheduler",
+  "Win32_System_Variant",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinHttp",
+  "Win32_Networking_WinSock",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
+  "Win32_System_Performance",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# R2c-T1 동작 증서(modes/clearance.rs). `fake-judge` = 주입 판정자가 시험 증서를 만들 수 있게 하는 시험 전용 기능.
+# 기본 기능에 넣지 않는다. 아래 [dev-dependencies] 의 자기 자신으로만 켜지므로 시험 빌드(cargo test)에만 있고
+# release 결과물에는 없다 — tools/check_forbidden_calls.py 가 확인한다(음성 대조군 포함).
+#
+# R5-T4 시험 전용 기능 두 개 — `fake-judge` 와 같은 방식(기본 기능 아님, 아래 dev-dependency 로만 켜짐, 검사기가 release 결과물에
+# 흔적이 없는지 확인 — tools/check_forbidden_calls.py):
+#   `test-vectors`  공개 시험 벡터 재생·CNG 동작 실측용 공개 함수 6개(peers/crypto/cng.rs·noise.rs·pairing/passkey.rs —
+#                   PAIRING-SPEC §4.6 ② "시험 전용 공개 함수 6개는 cargo 기능 test-vectors 로 막는다")
+#   `test-loopback` 한 PC 두 인스턴스 시험의 루프백 주소 허용(peers/addr.rs — PAIRING-SPEC §4.2·§19, 운영 빌드는 루프백 거부)
+#
+# R7 S4 시험 전용 기능 하나 — 위 셋과 같은 방식(기본 기능 아님, 아래 dev-dependency 로만 켜짐, 검사기가 release 결과물에 흔적이 없는지
+# 확인 — tools/check_forbidden_calls.py, 표시 문자열 PCDECK_TEST_CALENDAR_BUILD):
+#   `test-calendar` 캘린더 작업 스레드에 가짜 가져오기·가짜 시계·현지 시간대를 넣는 생성자(calendar/service.rs — SPEC-R7 §4.7 6
+#                   "시험 이음매는 release 결과물에 없어야 한다"). 운영 생성자는 실제 가져오기·시스템 시계로 고정이다.
+#
+# R6 S4 시험 전용 기능 하나 — 위 넷과 같은 방식(기본 기능 아님, 아래 dev-dependency 로만 켜짐, 검사기가 release 결과물에 흔적이 없는지
+# 확인 — tools/check_forbidden_calls.py, 표시 문자열 PCDECK_TEST_KEYS_BUILD. SPEC-R6 §3-2·§3-4 `[M-7]`):
+#   `test-keys`     업데이트 채널의 시험 공개 키(update/keys.rs)·시험 키링·주입 전송자/배포처/현재 버전/OS 빌드를 넣는 생성자
+#                   (update/service.rs `start_test_seam`)·보내지 않는 옵션 확인(update/fetch.rs `probe_options`). 운영 생성자는 상수 배포처·운영
+#                   키링·WinHTTP 로 고정이다.
+# (R6 S4 업데이트 채널은 windows 기능을 새로 켜지 않는다 — 이미 있는 기능으로 쓴다: Win32_Networking_WinHttp = 업데이트 전송자
+#  (update/fetch.rs — 금지 호출 검사의 두 번째 네트워크 허용 위치), Win32_Security_Cryptography = ECDSA P-256 가져오기·검증·SHA-256,
+#  Win32_Storage_FileSystem = 이름 바꾸기 정보(핸들로 이름 바꾸기), Win32_System_LibraryLoader·Win32_System_SystemInformation =
+#  ntdll 의 OS 버전 조회·단조 시계. Cargo.lock 변화 없음.)
+#
+# R9-T1 시험 전용 기능 하나 — 위와 같은 방식(기본 기능 아님, 아래 dev-dependency 로만 켜짐):
+#   `test-winset`   Windows 설정 엔진의 가짜 뒷단(winset/backend_fake.rs — 메모리 레지스트리·실패/"안 바뀜"/중단 주입). 운영 앱은
+#                   실제 뒷단(winset/backend_win.rs)만 쓴다. release 결과물 흔적 검사(check_forbidden_calls.py 표시 문자열)는 아직 없다.
+# (R9-T1 은 windows 기능을 새로 켜지 않는다 — 이미 있는 기능으로 쓴다: Win32_System_Registry = RegGetValueW·RegCreateKeyExW·
+#  RegSetValueExW·RegDeleteKeyValueW·RegCloseKey(HKCU 만), Win32_System_SystemInformation = GetProductInfo·GetNativeSystemInfo,
+#  Win32_System_Power = GetSystemPowerStatus. Cargo.lock 변화 없음.)
+#
+# R9-T5 시험 전용 기능 하나 — 기본 기능 아님, dev-dependency 에도 넣지 않는다(cargo test 에서도 꺼짐):
+#   `test-real-hkcu` 실측 실행 파일 `examples/winset_roundtrip`(아래 [[example]] required-features) 전용. 실제 HKCU·실제 Windows 설정을
+#                   바꾸는 왕복 시험이라 원격 시험 PC 의 시험 계정에서만 돈다(SPEC-R9 §4 게이트 3). 라이브러리에는 표식 문자열만 남긴다
+#                   (PCDECK_TEST_REAL_HKCU_BUILD — tools/build_release.py 의 TEST_MARKERS 가 release 산출물에서 찾는다).
+# (R9-T5 는 windows 기능을 새로 켜지 않는다 — 이미 있는 기능으로 쓴다: Win32_UI_WindowsAndMessaging = SystemParametersInfoW·
+#  SendMessageTimeoutW(HWND_BROADCAST·WM_SETTINGCHANGE·SMTO_ABORTIFHUNG), Win32_UI_Shell = SHGetSetSettings·SHELLSTATEA·SSF_*,
+#  Win32_System_Registry = RegOpenKeyExW(실측 실행 파일의 --acl-probe). STICKYKEYS·FILTERKEYS·TOGGLEKEYS 는 Win32_UI_Accessibility 를
+#  켜지 않으려고 문서 배치 그대로 winset/backend_win/user_api.rs 에 둔다. Cargo.lock 변화 없음.)
+[features]
+default = []
+fake-judge = []
+test-vectors = []
+test-loopback = []
+test-calendar = []
+test-keys = []
+test-winset = []
+test-real-hkcu = []
+
+[[example]]
+name = "winset_roundtrip"
+path = "examples/winset_roundtrip/main.rs"
+required-features = ["test-real-hkcu"]
+
+# R12-T1 시작 프로그램 실측(S-19 · AC-86·87) — winset_roundtrip 과 같은 시험 기능 `test-real-hkcu` 를 재사용한다(새 기능 없음, TEST_MARKERS
+# 변화 없음). 실제 HKCU `Run`·`StartupApproved` 를 바꾸므로 시험 계정에서만 돈다. 일반 cargo test 는 가짜 뒷단만 쓴다.
+[[example]]
+name = "startup_roundtrip"
+path = "examples/startup_roundtrip/main.rs"
+required-features = ["test-real-hkcu"]
+
+# R12-T3 기본 앱 제거 실측(S-14 · AC-80·82) — 같은 시험 기능 `test-real-hkcu` 를 재사용한다(새 기능 없음, TEST_MARKERS 변화 없음). 실행한
+# 계정의 스토어 앱을 실제로 제거하므로 시험 계정에서만 돈다. 일반 cargo test 는 가짜 뒷단만 쓰고, 실제 뒷단 시험은 열거(읽기)뿐이다.
+[[example]]
+name = "apps_roundtrip"
+path = "examples/apps_roundtrip/main.rs"
+required-features = ["test-real-hkcu"]
+
+# R12-T2 예약 작업 실측(S-15 · AC-96·97 · M-3 하위 폴더·S4U·TASK_VALIDATE_ONLY) — 같은 시험 기능 `test-real-hkcu` 를 재사용한다(새 기능 없음,
+# TEST_MARKERS 변화 없음). 실행한 계정에 시험 작업을 실제로 만들고 끄고 지우고 다시 등록하므로 시험 계정에서만 돈다(만든 작업만 정리).
+# 일반 cargo test 는 가짜 뒷단만 쓰고, 실제 뒷단 시험은 열거(읽기)뿐이다.
+[[example]]
+name = "tasks_roundtrip"
+path = "examples/tasks_roundtrip/main.rs"
+required-features = ["test-real-hkcu"]
+
+[dev-dependencies]
+# 외부 크레이트가 아니라 이 크레이트 자신이다(Cargo.lock 에 새 항목 없음).
+pcdeck-core = { path = ".", features = ["fake-judge", "test-vectors", "test-loopback", "test-calendar", "test-keys", "test-winset"] }

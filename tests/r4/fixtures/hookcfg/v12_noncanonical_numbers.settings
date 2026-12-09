@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(npm run test:*)",
+      "Read(~/.zshrc)"
+    ],
+    "deny": [
+      "Bash(curl:*)",
+      "Read(./.env)"
+    ]
+  },
+  "env": {
+    "DEMO_FLAG": "1",
+    "메모": "한글 값 보존"
+  },
+  "model": "example-model",
+  "cleanupPeriodDays": 3e1,
+  "ratio": 0.50,
+  "statusLine": {
+    "type": "command",
+    "command": "echo status"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/validate-bash.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo pcdeck-hook",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://localhost:8080/hooks/stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "unknownFutureKey": {
+    "nested": [
+      1,
+      2,
+      {
+        "a": null
+      }
+    ],
+    "flag": true
+  }
+}

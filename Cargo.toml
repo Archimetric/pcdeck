@@ -1,0 +1,31 @@
+# pcdeck workspace (R1-T1). 근거·결정은 README.md "빌드" 절.
+[workspace]
+resolver = "3"
+members = ["crates/pcdeck-core", "crates/pcdeck", "crates/pcdeck-hook", "crates/pcdeck-setup", "crates/pcdeck-release"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+publish = false
+
+# 외부 부품은 이 3개뿐이다 (MASTERPLAN-R1 §0, 제품 결정 "가능한 것은 직접").
+# 버전은 정확 고정(=x.y.z), 하위 의존은 Cargo.lock 으로 고정한다. 발행 7일 미만 금지.
+[workspace.dependencies]
+windows = { version = "=0.62.2" }
+webview2-com = { version = "=0.39.1" }
+# default-features 를 끈다: 기본값의 "cache"(hashlink -> hashbrown 추가 의존)와
+# "ffi-sqlite-wasm-rs"(wasm 전용)가 필요 없다. bundled = SQLite 를 소스로 함께 빌드
+# (PC 에 SQLite 가 없어도 동작, 버전 고정). 마이그레이션 사본은 SQL 의 VACUUM INTO 로
+# 만들어 "backup" 기능도 필요 없다. WAL 은 PRAGMA 로 켜므로 "wal" 기능도 필요 없다.
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
+
+[profile.release]
+opt-level = "s"        # 크기 우선. "z" 보다 반복문 최적화를 덜 버린다(수집기·JSON 은 가벼움)
+lto = "fat"            # 크레이트 경계를 넘어 안 쓰는 코드 제거 -> 실행 파일·적재 페이지 감소
+codegen-units = 1      # LTO 효과 최대화(빌드는 느려짐, 릴리스 전용)
+panic = "abort"        # 되감기 코드 제거. Win32 콜백(extern "system") 밖으로는 어차피 되감기가 안 넘어가고 abort 된다
+debug = false
+strip = "symbols"
+incremental = false

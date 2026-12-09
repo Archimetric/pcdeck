@@ -1,0 +1,299 @@
+{
+  "_about": "winset.*·i18n.table 응답 모양(R9-T4) — crates/pcdeck/src/dashboard/bridge/winset_tests.rs 가 실제 서비스(가짜 뒷단·가짜 카탈로그)로 만든다. 손으로 고치지 말고 PCDECK_UPDATE_SHAPES=1 로 그 시험을 돌린다. 화면 자기 시험(tests/r9/winset_unit.js)의 가짜 응답은 이 모양을 따라야 한다.",
+  "i18n.table": [
+    {
+      "count": "number",
+      "lang": "string",
+      "table": null,
+      "version": "number"
+    }
+  ],
+  "winset.apply": [
+    {
+      "batch_id": "number",
+      "counts": {
+        "declined": "number",
+        "failed": "number",
+        "not_applied": "number",
+        "ok": "number",
+        "skipped": "number",
+        "unsupported_here": "number"
+      },
+      "result_line": "string",
+      "rows": [
+        {
+          "change_id": "number",
+          "direction": "string",
+          "error_code": null,
+          "grade": "string",
+          "key": "string",
+          "result": "string",
+          "scope": "string",
+          "state": "string"
+        }
+      ]
+    }
+  ],
+  "winset.catalog": [
+    {
+      "catalog_version": "number",
+      "items": [
+        {
+          "applied_direction": "string",
+          "apply_effect": "string",
+          "apply_effect_text": "string",
+          "available": "bool",
+          "category": "string",
+          "desc": "string",
+          "directions": [
+            {
+              "grade": "string",
+              "irreversible": "bool",
+              "name": "string",
+              "revert_to": "string",
+              "risk_reasons": null,
+              "warn": null
+            }
+          ],
+          "evidence": {
+            "checked": "string",
+            "title": "string",
+            "url": "string"
+          },
+          "key": "string",
+          "loss": null,
+          "name": "string",
+          "policy_notice": {
+            "apps": [],
+            "flag": "bool"
+          },
+          "recommended": {
+            "flag": "bool",
+            "reason": null
+          },
+          "revert": "string",
+          "scope": "string",
+          "tags": [
+            {
+              "key": "string",
+              "text": "string"
+            }
+          ],
+          "unavailable_reason": null,
+          "unavailable_text": null,
+          "value": {
+            "kind": "string"
+          }
+        }
+      ]
+    },
+    {
+      "catalog_version": "number",
+      "items": [
+        {
+          "applied_direction": "string",
+          "apply_effect": "string",
+          "apply_effect_text": "string",
+          "available": "bool",
+          "category": "string",
+          "desc": "string",
+          "directions": [
+            {
+              "grade": "string",
+              "irreversible": "bool",
+              "name": "string",
+              "revert_to": "string",
+              "risk_reasons": null,
+              "warn": null
+            }
+          ],
+          "evidence": {
+            "checked": "string",
+            "title": "string",
+            "url": "string"
+          },
+          "key": "string",
+          "loss": null,
+          "name": "string",
+          "policy_notice": {
+            "apps": [],
+            "flag": "bool"
+          },
+          "recommended": {
+            "flag": "bool",
+            "reason": null
+          },
+          "revert": "string",
+          "scope": "string",
+          "tags": [
+            {
+              "key": "string",
+              "text": "string"
+            }
+          ],
+          "unavailable_reason": null,
+          "unavailable_text": null,
+          "value": {
+            "kind": "string",
+            "max": "number",
+            "min": "number",
+            "step": "number",
+            "unit": "string"
+          }
+        }
+      ]
+    }
+  ],
+  "winset.confirm_risk": [
+    {
+      "confirmed_keys": [
+        "string"
+      ],
+      "excluded_keys": [],
+      "risk_token": "string"
+    }
+  ],
+  "winset.drift_dismiss": [
+    {
+      "dismissed": "number"
+    }
+  ],
+  "winset.drift_list": [
+    {
+      "count": "number",
+      "drifts": [
+        {
+          "after": null,
+          "can_reapply": "bool",
+          "detected_at_ms": "number",
+          "direction": "string",
+          "grade": "string",
+          "id": "number",
+          "key": "string",
+          "name": "string",
+          "risk_reasons": null,
+          "scope": "string"
+        }
+      ]
+    }
+  ],
+  "winset.history": [
+    {
+      "changes": [
+        {
+          "after": null,
+          "applied_at_ms": "number",
+          "batch_id": "number",
+          "batch_started_ms": "number",
+          "before": null,
+          "can_mark_done": "bool",
+          "can_revert": "bool",
+          "direction": "string",
+          "error_code": null,
+          "grade": "string",
+          "id": "number",
+          "irreversible": "bool",
+          "key": "string",
+          "name": "string",
+          "origin": "string",
+          "result": "string",
+          "revert_batch_id": null,
+          "reverted_at_ms": null,
+          "risky_revert": "bool",
+          "scope": "string",
+          "state": "string",
+          "verified": null,
+          "warned": "bool"
+        }
+      ]
+    }
+  ],
+  "winset.mark_revert_done": [
+    {
+      "marked": "bool"
+    }
+  ],
+  "winset.preview": [
+    {
+      "expires_at_ms": "number",
+      "has_irreversible": "bool",
+      "irreversible_first_line": null,
+      "needs_elevation": "bool",
+      "preview_token": "string",
+      "restore_point_offer": "bool",
+      "risk_items": [
+        {
+          "direction": "string",
+          "irreversible": "bool",
+          "key": "string",
+          "name": "string",
+          "risk_reasons": "string",
+          "warn": "string"
+        }
+      ],
+      "rows": [
+        {
+          "apply_effect": "string",
+          "apply_effect_text": "string",
+          "blocked": null,
+          "blocked_text": null,
+          "current": null,
+          "direction": "string",
+          "evidence_title": "string",
+          "grade": "string",
+          "irreversible": "bool",
+          "key": "string",
+          "loss": null,
+          "name": "string",
+          "policy_notice": "bool",
+          "policy_notice_apps": [],
+          "revert": "string",
+          "revertible": "bool",
+          "risk_reasons": null,
+          "scope": "string",
+          "target": null,
+          "warn": null
+        }
+      ]
+    }
+  ],
+  "winset.revert": [
+    {
+      "batch_id": "number",
+      "counts": {
+        "declined": "number",
+        "failed": "number",
+        "not_applied": "number",
+        "ok": "number",
+        "skipped": "number",
+        "unsupported_here": "number"
+      },
+      "result_line": "string",
+      "rows": [
+        {
+          "change_id": "number",
+          "direction": "string",
+          "error_code": null,
+          "grade": "string",
+          "key": "string",
+          "result": "string",
+          "scope": "string",
+          "state": "string"
+        }
+      ]
+    }
+  ],
+  "winset.status": [
+    {
+      "statuses": [
+        {
+          "condition_miss": null,
+          "current_direction": "string",
+          "key": "string",
+          "machine_unread": "bool",
+          "state": "string"
+        }
+      ]
+    }
+  ]
+}

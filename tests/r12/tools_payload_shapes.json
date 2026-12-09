@@ -1,0 +1,333 @@
+{
+  "_about": "tools.*·dashboard.capture_view 응답 모양(R12-T6) — crates/pcdeck/src/dashboard/bridge/tools_tests.rs 가 실제 처리기(가짜 뒷단·가짜 조회기)로 만든다. 손으로 고치지 말고 PCDECK_UPDATE_SHAPES=1 로 그 시험을 돌린다. 화면 자기 시험(tests/r12/tools_unit.js)의 가짜 응답은 이 모양을 따라야 한다.",
+  "dashboard.capture_view": [
+    {
+      "excluded": "bool",
+      "wanted": "bool"
+    }
+  ],
+  "tools.apps.confirm_risk": [
+    {
+      "risk_token": "string"
+    }
+  ],
+  "tools.apps.list": [
+    {
+      "apps": [
+        {
+          "altered": "bool",
+          "altered_text": null,
+          "family": "string",
+          "grade": "string",
+          "grade_text": "string",
+          "name": "string",
+          "package_id": "string",
+          "publisher": "string",
+          "running": "bool",
+          "running_text": null,
+          "size_bytes": null,
+          "size_text": "string",
+          "unremovable": "bool",
+          "unremovable_text": null,
+          "verified": "bool",
+          "verified_text": "string",
+          "version": "string"
+        }
+      ],
+      "close_text": "string",
+      "expires_at_ms": "number",
+      "preview_token": "string",
+      "removed": [
+        {
+          "can_open_store": "bool",
+          "change_id": "number",
+          "family": "string",
+          "package_id": "string",
+          "state": "string",
+          "state_text": "string",
+          "verified": "bool"
+        }
+      ],
+      "reverted_now": "number",
+      "running_checked": "bool",
+      "store_button_text": "string",
+      "undo_text": "string",
+      "warn_text": "string"
+    }
+  ],
+  "tools.apps.open_store": [
+    {
+      "opened": "bool"
+    }
+  ],
+  "tools.apps.remove": [
+    {
+      "batch_id": "number",
+      "items": [
+        {
+          "change_id": "number",
+          "error_code": null,
+          "error_text": null,
+          "hresult": null,
+          "package_id": "string",
+          "result": "string",
+          "state": "string"
+        }
+      ]
+    }
+  ],
+  "tools.pcinfo.get": [
+    {
+      "altered": "bool",
+      "cpu": {
+        "altered": "bool",
+        "logical_cores": "number",
+        "name": "string"
+      },
+      "device_name": "string",
+      "drives": [
+        {
+          "altered": "bool",
+          "free_bytes": "number",
+          "fs": "string",
+          "letter": "string",
+          "total_bytes": "number"
+        }
+      ],
+      "gpus": [
+        {
+          "altered": "bool",
+          "name": "string",
+          "vram_bytes": "number"
+        }
+      ],
+      "memory_bytes": "number",
+      "os": {
+        "altered": "bool",
+        "build": "string",
+        "display_version": "string",
+        "edition": "string"
+      },
+      "serial_masked": "string"
+    }
+  ],
+  "tools.pcinfo.reveal_serial": [
+    {
+      "altered": "bool",
+      "serial": "string"
+    }
+  ],
+  "tools.startup.list": [
+    {
+      "entries": [
+        {
+          "altered": "bool",
+          "altered_text": null,
+          "can_open_location": "bool",
+          "command": "string",
+          "entry_id": "string",
+          "location": "string",
+          "location_text": "string",
+          "lock_reason": null,
+          "lock_text": null,
+          "locked": "bool",
+          "memory_bytes": null,
+          "name": "string",
+          "publisher": "string",
+          "publisher_status": "string",
+          "publisher_text": null,
+          "state": "string",
+          "state_text": "string",
+          "switchable": "bool",
+          "view_only_reason": null,
+          "view_only_text": null
+        }
+      ],
+      "expires_at_ms": "number",
+      "preview_token": "string",
+      "sources": [
+        {
+          "available": "bool",
+          "count": "number",
+          "location": "string",
+          "reason": null,
+          "reason_text": null
+        }
+      ]
+    }
+  ],
+  "tools.startup.open_location": [
+    {
+      "opened": "bool"
+    }
+  ],
+  "tools.startup.revert": [
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "changed": "bool",
+      "error_code": null,
+      "now_state": "string",
+      "original_state": "string",
+      "original_state_text": "string",
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string"
+    }
+  ],
+  "tools.startup.set": [
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "changed": "bool",
+      "error_code": null,
+      "now_state": "string",
+      "original_state": null,
+      "original_state_text": null,
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string"
+    }
+  ],
+  "tools.tasks.action": [
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "error_code": null,
+      "error_text": null,
+      "now_enabled": "bool",
+      "now_state": "string",
+      "original_state": null,
+      "original_state_text": null,
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string",
+      "unchanged": "bool"
+    },
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "error_code": null,
+      "error_text": null,
+      "now_enabled": null,
+      "now_state": null,
+      "original_state": null,
+      "original_state_text": null,
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string",
+      "unchanged": "bool"
+    }
+  ],
+  "tools.tasks.list": [
+    {
+      "deleted": [
+        {
+          "change_id": "number",
+          "name": "string",
+          "state": "string"
+        }
+      ],
+      "expires_at_ms": "number",
+      "folders_failed": "number",
+      "preview_token": "string",
+      "tasks": [
+        {
+          "altered": "bool",
+          "altered_text": null,
+          "author": "string",
+          "author_resource": "bool",
+          "author_resource_text": null,
+          "buttons": [
+            "string"
+          ],
+          "delete_allowed": "bool",
+          "delete_block": null,
+          "delete_block_text": null,
+          "description": "string",
+          "enabled": "bool",
+          "folder": "string",
+          "hidden": "bool",
+          "hidden_text": null,
+          "last_result": "string",
+          "last_run_ms": null,
+          "lock_reason": null,
+          "lock_text": null,
+          "locked": "bool",
+          "mine": "bool",
+          "name": "string",
+          "next_run_ms": null,
+          "other_account": "bool",
+          "other_account_text": null,
+          "state": "string",
+          "state_text": "string",
+          "task_id": "string",
+          "view_only_reason": null,
+          "view_only_text": null
+        }
+      ],
+      "truncated": "bool",
+      "unseen_note": "string",
+      "vault_files": "number",
+      "vault_text": "string"
+    }
+  ],
+  "tools.tasks.revert": [
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "error_code": null,
+      "error_text": null,
+      "now_enabled": "bool",
+      "now_state": "string",
+      "original_state": "string",
+      "original_state_text": "string",
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string",
+      "unchanged": "bool"
+    },
+    {
+      "batch_id": "number",
+      "change_id": "number",
+      "error_code": null,
+      "error_text": null,
+      "now_enabled": "bool",
+      "now_state": "string",
+      "original_state": "string",
+      "original_state_text": "string",
+      "reason": null,
+      "reason_text": null,
+      "result": "string",
+      "state": "string",
+      "unchanged": "bool"
+    }
+  ],
+  "tools.tasks.revert_preview": [
+    {
+      "outcome": null,
+      "preview": {
+        "actions": [
+          {
+            "altered": "bool",
+            "arguments": "string",
+            "kind": "string",
+            "path": "string"
+          }
+        ],
+        "change_id": "number",
+        "confirm_text": "string",
+        "expires_at_ms": "number",
+        "name": "string",
+        "name_altered": "bool",
+        "preview_token": "string"
+      },
+      "ready": "bool"
+    }
+  ]
+}

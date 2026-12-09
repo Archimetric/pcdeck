@@ -1,0 +1,5 @@
+{
+ "_about": "tools/check_hardcoded_text.py 기준선 - 파일별 표 밖 한글 문자열 수. 늘면 실패, --update-baseline 으로만 낮춘다(SPEC-R13 D-11). 게이트 R13-G 에서 전부 0.",
+ "total": 0,
+ "files": {}
+}

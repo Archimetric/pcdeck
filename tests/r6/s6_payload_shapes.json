@@ -1,0 +1,100 @@
+{
+  "_about": "update.* 응답 모양(R6 S6) — crates/pcdeck-core/tests/update_payload_shapes.rs 가 실제 응답 함수로 만든다. 손으로 고치지 말고 PCDECK_UPDATE_SHAPES=1 로 그 시험을 돌린다. 화면 자기 시험(tests/r6/s6_update_unit.js)의 가짜 응답은 이 모양을 따라야 한다.",
+  "update.check": [
+    {
+      "message": null,
+      "message_ko": null,
+      "result": "string"
+    },
+    {
+      "message": "string",
+      "message_ko": "string",
+      "result": "string"
+    }
+  ],
+  "update.install": [
+    {
+      "message": null,
+      "message_ko": null,
+      "result": "string"
+    },
+    {
+      "message": "string",
+      "message_ko": "string",
+      "result": "string"
+    },
+    {
+      "message": "string",
+      "message_ko": "string",
+      "result": "string"
+    }
+  ],
+  "update.restart": [
+    {
+      "message": null,
+      "message_ko": null,
+      "result": "string"
+    },
+    {
+      "message": "string",
+      "message_ko": "string",
+      "result": "string"
+    }
+  ],
+  "update.status": [
+    {
+      "can_install": "bool",
+      "current": "string",
+      "enabled": "bool",
+      "installed": "string",
+      "last_check_ms": "number",
+      "notes": "string",
+      "notes_ko": "string",
+      "notice": null,
+      "notice_ko": null,
+      "offered": "string",
+      "placement": "string",
+      "reason": null,
+      "reason_ko": null,
+      "restart_needed": "bool",
+      "source_set": "bool",
+      "state": "string"
+    },
+    {
+      "can_install": "bool",
+      "current": "string",
+      "enabled": "bool",
+      "installed": null,
+      "last_check_ms": "number",
+      "notes": null,
+      "notes_ko": null,
+      "notice": null,
+      "notice_ko": null,
+      "offered": null,
+      "placement": "string",
+      "reason": null,
+      "reason_ko": null,
+      "restart_needed": "bool",
+      "source_set": "bool",
+      "state": "string"
+    },
+    {
+      "can_install": "bool",
+      "current": "string",
+      "enabled": "bool",
+      "installed": "string",
+      "last_check_ms": "number",
+      "notes": null,
+      "notes_ko": null,
+      "notice": null,
+      "notice_ko": null,
+      "offered": null,
+      "placement": "string",
+      "reason": "string",
+      "reason_ko": "string",
+      "restart_needed": "bool",
+      "source_set": "bool",
+      "state": "string"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+# R5-T0 CNG 벡터 탐침 (원장 R-007, 제품 코드 아님).
+# 워크스페이스 밖의 독립 crate — 아래 빈 [workspace] 가 상위 저장소 루트의 Cargo.toml 워크스페이스에 끌려 들어가지 않게 한다.
+# 외부 크레이트 = 워크스페이스와 같은 windows =0.62.2 하나(새 크레이트 0). Cargo.lock 은 워크스페이스 lock 사본에서 시작.
+# 빌드: cargo run --manifest-path tests\r5\probe_cng\Cargo.toml -j 2   (target\ 은 이 폴더 안 하나)
+[package]
+name = "pcdeck-r5-probe-cng"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "probe_cng"
+path = "src/main.rs"
+
+[dependencies]
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+] }

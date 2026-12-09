@@ -1,0 +1,66 @@
+[package]
+name = "pcdeck-setup"
+description = "pcdeck self-made installer: per-user install, update and uninstall (R6 S5, SPEC-R6 §1·§2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# R6 S5 (MASTERPLAN-R6 D-2 "직접 만든 설치 파일"): 설치·업데이트·제거를 하는 작은 GUI 실행 파일.
+# 앱 파일 2개(pcdeck.exe·pcdeck-hook.exe)는 빌드 때 `include_bytes!` 로 넣는다 — 경로·SHA-256 은 `tools/build_release.py --setup`
+# 이 환경 변수로 넘긴다(build.rs 머리말). 링크 인자(DEPENDENTLOADFLAG·매니페스트)도 build.rs 가 이 실행 파일에만 붙인다.
+[[bin]]
+name = "pcdeck-setup"
+path = "src/main.rs"
+
+# 외부 크레이트 없음 — 작업 공간의 windows 크레이트만(MASTERPLAN-R6 §3 "새 외부 크레이트 0"). pcdeck-core 에도 기대지 않는다:
+# 설치기는 데이터 폴더·DB·Claude 설정을 읽지도 쓰지도 않는다(SPEC-R6 §1) — 그 일은 앱의 `--uninstall-cleanup` 이 한다.
+# 기능(features)만 켠다(Cargo.lock 변화 = 이 크레이트 줄 하나):
+#   Win32_Foundation            HANDLE·HWND·오류 번호
+#   Win32_Globalization         GetUserDefaultUILanguage(R13 T-B5 — 설치기 언어 = Windows 표시 언어, kernel32 가져오기라 가져오기 DLL 허용 목록 그대로)
+#   Win32_Graphics_Gdi          창 그리기(바탕·타일·글자·버튼) — 덱과 같은 GDI 방식. GetSysColor(고대비 시스템 색, R13 T-B5)
+#   Win32_Security              TokenElevation·TokenUser·IsWellKnownSid(상승·SYSTEM 거부, SPEC §2.6 R-3), SECURITY_ATTRIBUTES
+#   Win32_Storage_FileSystem    파일 열기(재분석 지점 그대로)·이름 바꾸기·목록 원자 교체·폴더 만들기/지우기·임시 폴더 — `src/fsops.rs` 한 곳
+#   Win32_System_Com            IShellLinkW 를 만들고 IPersistFile 로 저장·읽기(시작 메뉴 바로 가기)
+#   Win32_System_Diagnostics_Debug  SetErrorMode(Windows 오류 대화 상자 끔)
+#   Win32_System_IO             ReadFile 의 OVERLAPPED 형식(같은 핸들로 해시 대조 후 지우기·파이프 읽기 — 겹침 입출력은 쓰지 않음)
+#   Win32_System_LibraryLoader  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 — SPEC §2.6 M-3)·GetModuleHandleW
+#   Win32_System_Pipes          CreatePipe — 앱 `--uninstall-cleanup` 의 표준 출력 한 줄(격리 보관함 위치, 제거 마지막 화면 ⑦)
+#   Win32_System_Registry       HKCU 제거 항목·자동 시작 값(HKLM 0 — 제품 원칙)
+#   Win32_System_SystemInformation  GetLocalTime(InstallDate·기록 파일 이름)
+#   Win32_System_Threading      CreateProcessW(절대 경로 lpApplicationName — SPEC §2.6 M-6)·OpenMutexW·OpenProcess·
+#                               QueryFullProcessImageNameW·OpenProcessToken·대기
+#   Win32_UI_HiDpi              GetDpiForWindow·AdjustWindowRectExForDpi(매니페스트가 Per-Monitor V2 를 선언)
+#   Win32_UI_Input_KeyboardAndMouse  VK_RETURN·VK_ESCAPE·VK_SPACE·VK_F1(키보드로 버튼·체크 상자·문서 링크), TrackMouseEvent(버튼 위 강조),
+#                               EnableWindow·SetFocus(문서 보기 창 — 소유자 끄기·입력 창에 초점)
+#   Win32_UI_Shell              SHGetKnownFolderPath(FOLDERID_UserProgramFiles·FOLDERID_Programs·FOLDERID_LocalAppData), IShellLinkW
+#   Win32_UI_WindowsAndMessaging  창·메시지·타이머·EnumWindows·WM_CLOSE 보내기
+[dependencies]
+windows ={ workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# 시험 전용 기능 `test-root` (SPEC-R6 §2.1 끝 행·MASTERPLAN-R6 §3): 명령줄 `/test-root <폴더> /test-reg <하위 키>` 를 인식해 설치 폴더·
+# 시작 메뉴 폴더·HKCU 루트를 시험 위치로 바꾼다(실제 사용자 위치를 시험이 한 번도 쓰지 않게). 기본 기능 아님 — release 산출물에
+# `test-root`·`/test-reg` 문자열이 0 이어야 한다(`tools/build_release.py --setup` 바이너리 검사).
+[features]
+default = []
+test-root = []

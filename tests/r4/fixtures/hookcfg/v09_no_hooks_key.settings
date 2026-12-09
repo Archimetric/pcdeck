@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(npm run test:*)",
+      "Read(~/.zshrc)"
+    ],
+    "deny": [
+      "Bash(curl:*)",
+      "Read(./.env)"
+    ]
+  },
+  "env": {
+    "DEMO_FLAG": "1",
+    "메모": "한글 값 보존"
+  },
+  "model": "example-model",
+  "statusLine": {
+    "type": "command",
+    "command": "echo status"
+  },
+  "unknownFutureKey": {
+    "nested": [
+      1,
+      2,
+      {
+        "a": null
+      }
+    ],
+    "flag": true
+  }
+}

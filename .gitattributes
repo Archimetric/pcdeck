@@ -1,0 +1,50 @@
+# pcdeck 줄바꿈·인코딩 규칙
+# 근거: Windows cp949 인코딩 함정 정리 문서 (룰 5·6)
+# 이 파일의 규칙이 지켜지는지는 tools/check_encoding.py 가 검사한다.
+
+# 기본: 텍스트는 저장소 안 LF, 작업 폴더도 LF (Windows 에서도 CRLF 로 바꾸지 않는다)
+* text=auto eol=lf
+
+# 문서·소스·설정 = UTF-8 (BOM 없음), LF
+*.md    text eol=lf
+*.txt   text eol=lf
+*.json  text eol=lf
+*.toml  text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.ts    text eol=lf
+*.py    text eol=lf
+*.rs    text eol=lf
+*.lock  text eol=lf
+
+# PowerShell: Windows PowerShell 5.1 은 BOM 없는 .ps1 을 cp949 로 읽는다.
+# 한글이 들어가면 문자열 닫는 따옴표가 깨져 파서가 무너진다. 그래서
+# "ASCII 만" 또는 "UTF-8 BOM 포함" 둘 중 하나여야 한다 (check_encoding.py 가 검사).
+# 줄바꿈은 LF 로 둔다 (PowerShell 은 LF 를 읽는다).
+*.ps1   text eol=lf
+
+# cmd/bat: cmd.exe 는 배치를 OEM(cp949)으로 파싱한다 -> 본문은 ASCII 만.
+# LF 만 있는 배치는 goto/label 이 오동작하는 알려진 문제가 있어 CRLF 로 고정한다.
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+
+# 바이너리 (줄바꿈 변환·diff 금지)
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.exe   binary
+*.dll   binary
+*.msix  binary
+*.appx  binary
+*.pfx   binary
+*.zip   binary
+*.db    binary
+*.sqlite binary
+
+# R4-T3 설정 병합 고정 입력: 줄바꿈·BOM·UTF-16·cp949 를 바이트 그대로 보존해야 한다(재생 시험이 해시 대조)
+tests/r4/fixtures/hookcfg/*.settings binary

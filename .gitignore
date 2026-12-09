@@ -1,0 +1,24 @@
+node_modules/
+target/
+dist/
+.env*
+!.env.example
+*.key
+_quarantine/
+
+# 파이썬 캐시
+__pycache__/
+*.pyc
+
+# 스파이크 빌드·측정 출력물 (재생성 가능)
+spikes/**/out/
+# tauri-build 가 빌드마다 다시 만드는 스키마 (R0-T3, CTO 결정 2026-11-06)
+spikes/s1-tauri/gen/
+
+# 측정 원자료: 프로세스 목록·창 정보 등 개인 고유 값이 섞일 수 있다. 요약본만 docs/r0/measurements/ 에 남긴다.
+docs/r0/measurements/raw/
+
+# 시험용 인증서 개인키 (R0-T5 MSIX 서명 시험)
+*.pfx
+*.p12
+/temp/

@@ -1,0 +1,46 @@
+{
+  "comment": "시험 전용 — 배포물에 없음. SPEC-R6 §4.2 6 고정 시험 벡터(S4 가 만들고 S7 서명 도구가 같은 벡터로 시험). 서명 키 = TEST-KEYS-NOT-FOR-RELEASE.txt 의 test_*. 서명 대상 = \"pcdeck-update-v1\\n\" ‖ payload 원문 바이트 → SHA-256 → ECDSA P-256(P1363 r‖s 64바이트)",
+  "public_key": "04de9cd0d31ffe9b5c33f1a7f142d6c506daea8587c8fcff467333639e75a0e879063269101bc227a981475e175d348b5da79f37531cdd3b4851b97a79aa6595f7",
+  "source": "pcdeck-test/pcdeck-test",
+  "vectors": [
+    {
+      "file": "vector-1.update.json",
+      "min_os_build": 19045,
+      "notes_display": "첫 줄\n둘째 줄 — 업데이트 확인을 고쳤습니다",
+      "notes_ko": "첫 줄\n둘째 줄 — 업데이트 확인을 고쳤습니다",
+      "released_at": "2026-11-20T09:00:00Z",
+      "result": "valid",
+      "sha256": "3f1c5e0a9b7d2c4e6f8a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f6",
+      "signed_message_sha256": "040ee215f59246872a3fa97af68823fc3c568caf38558e1bbfd7f520e1ab29e0",
+      "size": 1048576,
+      "url": "https://github.com/pcdeck-test/pcdeck-test/releases/download/v1.2.3/pcdeck-setup-1.2.3.exe",
+      "version": "1.2.3"
+    },
+    {
+      "file": "vector-2.update.json",
+      "min_os_build": 0,
+      "notes_display": "설치 위치: C:\\Users\\<이름>\\AppData\\Local\\Programs\\pcdeck\\ — 역슬래시 \\ 와 따옴표 \" 그대로",
+      "notes_ko": "설치 위치: C:\\Users\\<이름>\\AppData\\Local\\Programs\\pcdeck\\ — 역슬래시 \\ 와 따옴표 \" 그대로",
+      "released_at": "2026-12-01T00:00:00Z",
+      "result": "valid",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "signed_message_sha256": "e0b70a2b1a4dbb260e2019ac75c04a8f7591de7ac94f2c11520b02b9c05b50fa",
+      "size": 0,
+      "url": "https://github.com/pcdeck-test/pcdeck-test/releases/download/v2.0.0/pcdeck-setup-2.0.0.exe",
+      "version": "2.0.0"
+    },
+    {
+      "file": "vector-3.update.json",
+      "min_os_build": 22631,
+      "notes_display": "한글 이스케이프\n탭 뒤집기 제로폭끝 \\ 역슬래시",
+      "notes_ko": "한글 이스케이프\r\n\t탭 \u202E뒤집기\u202C 제로폭\u200B끝 \\ 역슬래시",
+      "released_at": "2027-01-02T03:04:05Z",
+      "result": "valid",
+      "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "signed_message_sha256": "19f8c58710fdcc6f8e8bf462902c770ec4f1a0be2a772702f83ef34101d3f4da",
+      "size": 67108864,
+      "url": "https://github.com/pcdeck-test/pcdeck-test/releases/download/v10.20.30/pcdeck-setup-10.20.30.exe",
+      "version": "10.20.30"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+'use strict';
+/* check_ui_dom.py 양성 대조군 — 비슷하게 생겼지만 안전한 표현(허구). 글자는 textContent·속성 값으로만 넣는다. */
+cell.textContent = name;
+el.setAttribute('title', name);
+el.setAttribute('aria-label', name);
+el.dataset.innerHtmlish = 'no';
+setTimeout(refresh, 10);
+setTimeout(() => go(), 5);
+setInterval(tick, 1000);
+gauge.style.width = '40%';
+const evaluate = (x) => x;
+evaluate(1);
+const opts = { styled: true, stylesheet: 'a' };
+h('span', { class: 'tag', text: name, title: name });
+const job = { action: 'run', data: { action: 'x' } };
+el.dataset.href = 'x';
+if (link.href === base) go();
+const parts = ['a' + b, c];
+call(['x' + y]);
+const label = 'HTMLish text';
+el.setAttribute('data-src', name);

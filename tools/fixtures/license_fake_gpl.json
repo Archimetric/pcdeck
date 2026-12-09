@@ -1,0 +1,30 @@
+{
+  "_comment": "음성 대조군 - 가짜 cargo metadata. 금지·미표기 라이선스가 섞여 있어 check_licenses.py 가 실패(1)해야 한다. 모든 패키지는 허구다.",
+  "workspace_members": ["app 0.1.0 (path+file:///fake/app)"],
+  "packages": [
+    {"id": "app 0.1.0 (path+file:///fake/app)", "name": "app", "version": "0.1.0", "license": "LicenseRef-proprietary", "manifest_path": "/fake/app/Cargo.toml", "authors": []},
+    {"id": "fake-gpl 1.0.0", "name": "fake-gpl", "version": "1.0.0", "license": "GPL-3.0-or-later", "manifest_path": "/fake/none/Cargo.toml", "authors": ["Fake Author"]},
+    {"id": "fake-lgpl-and 1.0.0", "name": "fake-lgpl-and", "version": "1.0.0", "license": "MIT AND LGPL-2.1-only", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-agpl 1.0.0", "name": "fake-agpl", "version": "1.0.0", "license": "AGPL-3.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-sspl 1.0.0", "name": "fake-sspl", "version": "1.0.0", "license": "SSPL-1.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-eupl 1.0.0", "name": "fake-eupl", "version": "1.0.0", "license": "EUPL-1.2", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-ccbysa 1.0.0", "name": "fake-ccbysa", "version": "1.0.0", "license": "CC-BY-SA-4.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-gpl-paren 1.0.0", "name": "fake-gpl-paren", "version": "1.0.0", "license": "(MIT OR Apache-2.0) AND GPL-2.0-only", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-nolicense 1.0.0", "name": "fake-nolicense", "version": "1.0.0", "license": null, "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-licensefile 1.0.0", "name": "fake-licensefile", "version": "1.0.0", "license": null, "license_file": "LICENSE.txt", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-ref 1.0.0", "name": "fake-ref", "version": "1.0.0", "license": "LicenseRef-custom", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "fake-broken 1.0.0", "name": "fake-broken", "version": "1.0.0", "license": "MIT OR (Apache-2.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "ok-dual-gpl 1.0.0", "name": "ok-dual-gpl", "version": "1.0.0", "license": "MIT OR GPL-2.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "ok-slash 1.0.0", "name": "ok-slash", "version": "1.0.0", "license": "MIT/Apache-2.0", "manifest_path": "/fake/none/Cargo.toml", "authors": []},
+    {"id": "ok-with 1.0.0", "name": "ok-with", "version": "1.0.0", "license": "Apache-2.0 WITH LLVM-exception", "manifest_path": "/fake/none/Cargo.toml", "authors": []}
+  ],
+  "resolve": {
+    "nodes": [
+      {"id": "app 0.1.0 (path+file:///fake/app)", "deps": [
+        {"pkg": "fake-gpl 1.0.0", "dep_kinds": [{"kind": null}]},
+        {"pkg": "ok-dual-gpl 1.0.0", "dep_kinds": [{"kind": null}]},
+        {"pkg": "ok-with 1.0.0", "dep_kinds": [{"kind": "build"}]}
+      ]}
+    ]
+  }
+}

@@ -1,0 +1,119 @@
+//! 업데이트 서명 공개 키 (SPEC-R6 §4.2 2·5, §8) — 현재·다음 2개, 각각 65바이트 비압축 점(`04 ‖ X ‖ Y`, 빅 엔디언).
+//!
+//! - **실제 키**: 제품 소유자가 2026-11-22 `pcdeck-release keygen` 으로 만든 키의 공개 값 — [`CURRENT`] = 이 PC(DPAPI+암호),
+//!   [`NEXT`] = 외장하드(`--wrap portable`). 개인 키는 저장소 밖(§8). 교체 절차 = `docs/r6/RELEASE-HOWTO.md` 다.
+//! - 시험 키([`TEST_PUBLIC_KEY`])는 cargo 기능 `test-keys` 에서만 있다. 운영 키링에는 기능 빌드에서도 섞이지 않는다 — 시험 키링은
+//!   [`Keyring::for_test`] 로만 만들고, 그것을 받는 생성자도 같은 기능 뒤에 있다(`service.rs`). release 결과물에 시험 키 65바이트가
+//!   없는지는 S1 바이너리 검사(`[M-7]`)와 금지 호출 검사의 표시 문자열(`PCDECK_TEST_KEYS_BUILD`)이 본다.
+//! - 개인 키는 이 저장소에 없다(§8 — 저장소 밖 파일, DPAPI + 서명 암호). 저장소의 시험 개인 키는
+//!   `tests/data/update_vectors/TEST-KEYS-NOT-FOR-RELEASE.txt` 하나뿐이고 "시험 전용·배포물에 없음" 표시가 있다.
+
+use super::verify;
+
+/// 공개 키 길이(비압축 점).
+pub const PUBLIC_KEY_LEN: usize = 65;
+/// 서명 길이(P1363 `r ‖ s`, 각 32바이트 빅 엔디언 — DER 아님).
+pub const SIGNATURE_LEN: usize = 64;
+
+/// 공개 키 한 개.
+pub type PublicKey = [u8; PUBLIC_KEY_LEN];
+
+/// 현재 키 — **채울 자리**. 제품 소유자가 `pcdeck-release keygen`(이 PC, `docs/r6/RELEASE-HOWTO.md` 가)으로 만든 키의 `.pub` 16진 130자를
+/// CTO 가 `Some([0x04, …])` 65바이트로 넣는다. `None` = 아직 없음(모든 서명 거부). 단위 시험 `production_key_constants_shape` 가
+/// 모양(65바이트·`04` 시작·곡선 위 점·시험 키 아님·현재 ≠ 다음)을 본다.
+pub const CURRENT: Option<PublicKey> = Some([
+    0x04, 0x03, 0x7b, 0xd0, 0x48, 0xa6, 0xcc, 0x44, 0x6f, 0x0f, 0x9f, 0x00, 0x2d, 0x69, 0x5f, 0x97, 0xe6, 0x29, 0xd0, 0xf1, 0x2b, 0x4c,
+    0xa7, 0x75, 0xf5, 0xb0, 0x2b, 0x6c, 0xc5, 0x51, 0x3a, 0x1c, 0x5c, 0x7b, 0x6c, 0x5f, 0x9f, 0xbd, 0x80, 0x24, 0x07, 0x08, 0xf7, 0xf0,
+    0xe5, 0x26, 0xed, 0xe6, 0x20, 0xe7, 0x7e, 0x11, 0x07, 0xab, 0x4f, 0x93, 0xb5, 0x30, 0xba, 0xda, 0xdf, 0x43, 0xdb, 0xb1, 0x41,
+]);
+/// 다음 키 — **채울 자리**. 현재 키와 다른 매체(외장하드, 제품 결정 2026-11-20)에 둔 키의 공개 값(`RELEASE-HOWTO.md` 나). `None` = 아직
+/// 없음.
+pub const NEXT: Option<PublicKey> = Some([
+    0x04, 0x93, 0x48, 0x8a, 0xa9, 0x17, 0x43, 0x3e, 0xf5, 0x73, 0x2f, 0x86, 0xcf, 0x3d, 0xec, 0x34, 0xb5, 0x49, 0x43, 0x30, 0x29, 0x82,
+    0xea, 0xe3, 0xcc, 0xb3, 0xce, 0x90, 0xe4, 0x09, 0xef, 0x34, 0xf0, 0xa4, 0x93, 0x44, 0x99, 0xdb, 0xdf, 0xb3, 0xb5, 0x96, 0xbc, 0x0c,
+    0xd4, 0x80, 0x46, 0x18, 0x0b, 0x0d, 0x85, 0x50, 0xae, 0xa5, 0x51, 0xa9, 0xcc, 0x05, 0xf8, 0x6f, 0x88, 0x60, 0x8f, 0xf6, 0x9e,
+]);
+
+/// 시험 전용 공개 키 — **배포물에 없음**(cargo 기능 `test-keys` 에서만). 짝 개인 키 = `tests/data/update_vectors/
+/// TEST-KEYS-NOT-FOR-RELEASE.txt` 의 `test_d`. 시험 벡터 3개(§4.2 6)가 이 키로 서명돼 있다.
+#[cfg(feature = "test-keys")]
+pub const TEST_PUBLIC_KEY: PublicKey = [
+    0x04, 0xde, 0x9c, 0xd0, 0xd3, 0x1f, 0xfe, 0x9b, 0x5c, 0x33, 0xf1, 0xa7, 0xf1, 0x42, 0xd6, 0xc5, 0x06, 0xda, 0xea, 0x85, 0x87, 0xc8,
+    0xfc, 0xff, 0x46, 0x73, 0x33, 0x63, 0x9e, 0x75, 0xa0, 0xe8, 0x79, 0x06, 0x32, 0x69, 0x10, 0x1b, 0xc2, 0x27, 0xa9, 0x81, 0x47, 0x5e,
+    0x17, 0x5d, 0x34, 0x8b, 0x5d, 0xa7, 0x9f, 0x37, 0x53, 0x1c, 0xdd, 0x3b, 0x48, 0x51, 0xb9, 0x7a, 0x79, 0xaa, 0x65, 0x95, 0xf7,
+];
+
+/// 검증에 쓰는 키 묶음(최대 2개 — 현재·다음).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keyring {
+    keys: Vec<PublicKey>,
+}
+
+impl Keyring {
+    /// 운영 키링 = [`CURRENT`]·[`NEXT`] 중 있는 것. 지금은 비어 있다(모든 서명 거부).
+    pub fn production() -> Keyring {
+        Keyring { keys: [CURRENT, NEXT].into_iter().flatten().collect() }
+    }
+
+    /// 시험 키링(시험 기능 `test-keys` 에서만 — release 결과물에 없다).
+    #[cfg(feature = "test-keys")]
+    pub fn for_test(keys: &[PublicKey]) -> Keyring {
+        Keyring { keys: keys.iter().take(2).copied().collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// 키 중 하나로 `message` 의 서명이 맞으면 참. 비어 있으면 늘 거짓(§4.2 — "빈 키면 모든 서명 거부"). CNG 호출 실패도 거짓.
+    pub fn verify(&self, message: &[u8], signature: &[u8; SIGNATURE_LEN]) -> bool {
+        self.keys.iter().any(|k| verify::p256(k, message, signature).unwrap_or(false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 시험 벡터 공개 키들(`tests/data/update_vectors/TEST-KEYS-NOT-FOR-RELEASE.txt` 의 `*_pub=` 줄) — 운영 상수에 들어가면 안 된다.
+    fn test_vector_publics() -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/update_vectors/TEST-KEYS-NOT-FOR-RELEASE.txt");
+        let text = std::fs::read_to_string(path).expect("시험 키 파일");
+        text.lines()
+            .filter_map(|l| l.split_once('='))
+            .filter(|(k, _)| k.trim().ends_with("_pub"))
+            .map(|(_, v)| v.trim().to_ascii_lowercase())
+            .collect()
+    }
+
+    #[test]
+    fn production_key_constants_shape() {
+        // 비었을 때와 찼을 때 모두 맞는 모양 검사(S7). 비었으면 그 자리는 키링에 없다(둘 다 비면 모든 서명 거부).
+        // 곡선 위 점인지는 여기서 보지 않는다 — CNG 가져오기 거부도 `p256` 이 Ok(false) 라 구분이 안 된다. 그 확인은 값을 넣기 전
+        // `pcdeck-release verify --pub <16진>`(곡선 밖 점이면 사용 오류)과 넣은 뒤 `pcdeck-release sign` 의 "앱에 들어간 키" 대조가 한다.
+        let set: Vec<PublicKey> = [CURRENT, NEXT].into_iter().flatten().collect();
+        let k = Keyring::production();
+        assert_eq!(k.len(), set.len());
+        let test_pubs = test_vector_publics();
+        assert!(test_pubs.len() >= 2, "시험 키 파일 읽기");
+        for key in &set {
+            assert_eq!(key.len(), PUBLIC_KEY_LEN);
+            assert_eq!(key[0], 0x04, "비압축 점");
+            assert!(verify::public_blob(key).is_some());
+            assert!(key[1..].iter().any(|&b| b != 0), "빈 자리(0) 그대로");
+            let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+            assert!(!test_pubs.contains(&hex), "시험 키가 운영 상수에 들어갔다");
+        }
+        if let (Some(c), Some(n)) = (CURRENT, NEXT) {
+            assert_ne!(c, n, "현재·다음은 서로 다른 키");
+        }
+        if set.is_empty() {
+            assert!(k.is_empty());
+            assert!(!k.verify(b"pcdeck-update-v1\n{}", &[0u8; SIGNATURE_LEN]), "빈 키링 = 모든 서명 거부");
+        }
+    }
+}

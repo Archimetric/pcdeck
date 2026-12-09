@@ -1,0 +1,7 @@
+# 시험 전용 업데이트 서명 키 — 배포물에 없음 (SPEC-R6 §4.2 5·6, §3-4). 실제 업데이트 서명 키가 아니다.
+# S4 가 만들고 S7 이 같은 벡터로 서명 도구를 시험한다. 형식: 이름=16진(빅 엔디언).
+# test_d·test_pub = 시험 키(키링 test-keys 기능에만), other_d·other_pub = 어떤 키링에도 없는 "다른 키"(거부 시험용).
+test_d=3cfba7679397c274f1eec9f51b2454691d0a44cf3f0575287e6f735076b37d1b
+test_pub=04de9cd0d31ffe9b5c33f1a7f142d6c506daea8587c8fcff467333639e75a0e879063269101bc227a981475e175d348b5da79f37531cdd3b4851b97a79aa6595f7
+other_d=6bbf34f2d0c2f483c8cd20ec63129b168c8d87f4b5d5142e21061008ca225e6f
+other_pub=048504f97fc38ef8d800ba105de5be52e70702914b4dce4ebc44d41a1a4b58ea50e7f97c83d1a824db67968eb4359419046c7fd3e7cc2645f7582ebc8d8e81dbb6

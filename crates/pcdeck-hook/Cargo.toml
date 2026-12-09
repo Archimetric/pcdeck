@@ -1,0 +1,18 @@
+[package]
+name = "pcdeck-hook"
+description = "pcdeck Claude Code hook relay: picks allowed fields from hook stdin and forwards them to the pcdeck core over a local named pipe (R4-T2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# MASTERPLAN-R4 D-1: Claude Code 가 훅마다 띄우는 작은 실행 파일. 창·WebView2·단일 인스턴스 뮤텍스가 없는 별도 바이너리.
+# 콘솔 서브시스템(기본값)을 쓴다 — GUI 서브시스템이면 실행할 때마다 "백그라운드 작업 중" 커서가 깜빡일 수 있다.
+[[bin]]
+name = "pcdeck-hook"
+path = "src/main.rs"
+
+# 외부 크레이트 없음 — 같은 작업 공간의 pcdeck-core(직접 만든 JSON·데이터 폴더·파이프 클라이언트·토큰)만 쓴다.
+[dependencies]
+pcdeck-core = { path = "../pcdeck-core" }

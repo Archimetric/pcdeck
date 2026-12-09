@@ -1,0 +1,51 @@
+[package]
+name = "pcdeck-release"
+description = "pcdeck update signing tool (dev only, not shipped): key generation, update.json signing, verification (R6 S7, SPEC-R6 §4.2·§8)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# R6 S7 (SPEC-R6 §8 `[M-12]` `[R-17]`): 업데이트 서명 키 만들기·서명·검증 도구. **개발 전용 — 배포물·설치기에 들어가지 않는다**
+# (`tools/build_release.py` 는 `-p pcdeck -p pcdeck-hook -p pcdeck-setup` 만 빌드한다). 실행은 `tools/publish_release.py` 와
+# `docs/r6/RELEASE-HOWTO.md` 절차뿐.
+[[bin]]
+name = "pcdeck-release"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+# 외부 크레이트 없음 — 작업 공간의 pcdeck-core(검증기·base64·버전·JSON·SHA-256·DPAPI/SDDL 도우미·볼륨 버스 조회)와 windows 크레이트만.
+# pcdeck-core 는 기본 기능 그대로(시험 기능을 켜지 않는다 — 작업 공간 전체 빌드에서 앱 쪽 pcdeck-core 기능이 바뀌지 않게).
+# windows 기능(이 도구가 직접 부르는 API 와 1:1):
+#   Win32_Foundation                 HANDLE·NTSTATUS·WIN32_ERROR·LocalFree
+#   Win32_Security                   SECURITY_ATTRIBUTES(만들 때 보호된 DACL)·GetSecurityDescriptorControl(SE_DACL_PROTECTED 확인)
+#   Win32_Security_Authorization     GetNamedSecurityInfoW·ConvertSecurityDescriptorToStringSecurityDescriptorW(키 파일 ACL 확인)
+#   Win32_Security_Cryptography      BCryptGenerateKeyPair·BCryptFinalizeKeyPair·BCryptExportKey(ECCPRIVATEBLOB)·BCryptImportKeyPair·
+#                                    BCryptSignHash(ECDSA P-256)·BCryptDeriveKeyPBKDF2(휴대용 감싸기)·CryptProtectData/CryptUnprotectData
+#   Win32_Storage_FileSystem         CreateFileW(CREATE_NEW + 보안 속성)·WriteFile·FlushFileBuffers
+#   Win32_System_Console             GetStdHandle·GetConsoleMode·SetConsoleMode(ENABLE_ECHO_INPUT 끔)·ReadConsoleW(암호 입력)
+[dependencies]
+pcdeck-core = { path = "../pcdeck-core" }
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+] }
+
+# 시험 전용 기능 — 기본 기능 아님. 켜면 암호를 콘솔 대신 환경 변수에서 받고(`PCDECK_RELEASE_TEST_PASS`), 키 만들기·서명의 출력·키 파일을
+# `%TEMP%\pcdeck-r6-s7\` 아래로만 허용한다. 결과물에는 표시 문자열 `PCDECK_RELEASE_TEST_PASS_BUILD` 가 남는다 —
+# `tools/publish_release.py` 가 서명에 쓰는 실행 파일에서 이 문자열이 없음을 확인한다.
+[features]
+default = []
+test-pass = []
+
+[dev-dependencies]
+# 같은 작업 공간 크레이트(Cargo.lock 에 새 외부 항목 없음). 시험에서 **앱의 검증기 그대로**(`manifest::verify` + 시험 키링)를 쓰려고
+# 시험 빌드에서만 `test-keys` 를 켠다(dev-dependency 기능은 일반 빌드에 섞이지 않는다 — resolver 3).
+pcdeck-core = { path = "../pcdeck-core", features = ["test-keys"] }
