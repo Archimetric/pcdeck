@@ -8,6 +8,10 @@ A slim status bar at the top of your Windows screen, plus a dashboard for lookin
 
 ![pcdeck: the bar, the deck, and the dashboard](assets/screenshots/hero-en.png)
 
+## Download
+
+Get `pcdeck-setup.exe` from the [latest release](../../releases/latest) and check its SHA-256 against the release notes. The installer is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time — choose **More info → Run anyway** only if the checksum matches. Installed copies check for updates once a day (you can turn this off), and every update is verified with pcdeck's own signature before it is offered.
+
 ## What it is
 
 pcdeck has three parts.

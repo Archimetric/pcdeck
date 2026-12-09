@@ -8,6 +8,10 @@ Windows 화면 위쪽에 붙는 얇은 상태 막대와, 내 PC를 직접 돌보
 
 ![pcdeck: 막대, 덱, 대시보드](assets/screenshots/hero-ko.png)
 
+## 내려받기
+
+[최신 릴리스](../../releases/latest)에서 `pcdeck-setup.exe` 를 받고, 릴리스 노트의 SHA-256 과 같은지 확인하세요. 설치 파일에 아직 코드 서명 인증서가 없어서 처음 실행할 때 Windows SmartScreen 이 "Windows의 PC 보호" 창을 띄울 수 있습니다 — 체크섬이 같을 때만 **추가 정보 → 실행**을 누르세요. 설치한 뒤에는 하루 한 번 업데이트를 확인하고(끌 수 있음), 업데이트는 pcdeck 자체 서명을 검증한 뒤에만 보여 줍니다.
+
 ## pcdeck 이란
 
 세 부분으로 되어 있습니다.
