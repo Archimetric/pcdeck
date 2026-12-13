@@ -12,6 +12,7 @@
 //! 응답과 기록에는 경로가 없다(파일 이름·크기만). 별칭은 기록(`events.log`)에도 남기지 않는다. 이 파일에는 네트워크 호출이 없다.
 
 use super::history_job::{LocalOffset, SaveSpec};
+use super::job_util::log_short as short;
 use crate::app;
 use pcdeck_core::db::Database;
 use pcdeck_core::error::{CoreError, ErrorCode};
@@ -128,11 +129,6 @@ impl SummaryJob {
             Kind::Export { target: None, .. } => Ok(Self::canceled_value()),
         }
     }
-}
-
-/// 오류 글자는 기록에 한 줄·짧게(제어 문자 없이).
-fn short(s: &str) -> String {
-    s.chars().take(60).filter(|c| !c.is_control()).collect()
 }
 
 fn unavailable(id: i64) -> String {

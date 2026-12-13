@@ -21,6 +21,7 @@
 //! - 덱·카드·말풍선의 기준 자리는 [`layout::Geometry::pill_rect`](띠면 가운데 360 DIP)라 알약일 때와 같은 계산을 그대로 쓴다.
 
 mod appbar;
+mod hover;
 pub mod layout;
 pub mod monitor;
 mod paint;
@@ -962,19 +963,16 @@ fn log_click(hwnd: HWND, button: &str, lparam: LPARAM) {
 }
 
 fn on_mouse_move(hwnd: HWND) {
-    let start = app::with(|a| {
+    let step = app::with(|a| {
+        let panel_open = a.panel.is_some();
         let b = a.bar.as_mut()?;
-        if b.tracking {
-            return Some(false);
-        }
-        b.tracking = true;
-        Some(a.panel.is_none())
+        let s = hover::on_move(b.tracking, panel_open);
+        b.tracking = s.tracking;
+        Some(s)
     })
     .flatten();
-    if let Some(no_panel) = start {
-        if !no_panel {
-            return;
-        }
+    let Some(step) = step else { return };
+    if step.arm_leave {
         let mut t = TRACKMOUSEEVENT {
             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
             dwFlags: TME_LEAVE,
@@ -983,6 +981,10 @@ fn on_mouse_move(hwnd: HWND) {
         };
         unsafe {
             let _ = TrackMouseEvent(&mut t);
+        }
+    }
+    if step.start_timer {
+        unsafe {
             SetTimer(Some(hwnd), TIMER_HOVER, crate::panel::model::HOVER_OPEN_MS, None);
         }
     }
@@ -1034,7 +1036,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_MOUSELEAVE => {
             app::with(|a| {
                 if let Some(b) = a.bar.as_mut() {
-                    b.tracking = false;
+                    b.tracking = hover::on_leave();
                 }
             });
             unsafe {

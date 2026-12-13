@@ -31,6 +31,8 @@
 
 use super::bridge::ModeJob;
 use super::{jobs, webview};
+// 오류 글자는 기록에 한 줄·짧게(경로가 섞일 수 있는 DB 오류 글자는 앞 60자만 — 데이터 폴더는 시험·운영 공통 위치라 사용자 파일 경로가 아니다)
+use super::job_util::log_short as short;
 use crate::app;
 use crate::win;
 use pcdeck_core::db::Database;
@@ -151,11 +153,6 @@ impl HistoryJob {
             Kind::Export { target: None, .. } => Ok(ipc_history::export_value(None)),
         }
     }
-}
-
-/// 오류 글자는 기록에 한 줄·짧게(경로가 섞일 수 있는 DB 오류 글자는 앞 60자만 — 데이터 폴더는 시험·운영 공통 위치라 사용자 파일 경로가 아니다).
-fn short(s: &str) -> String {
-    s.chars().take(60).filter(|c| !c.is_control()).collect()
 }
 
 /// 앱 상태에서 (데이터 폴더, 발표 모드) — 화면 스레드에서만. 앱이 없거나 빌려져 있으면 `None`.

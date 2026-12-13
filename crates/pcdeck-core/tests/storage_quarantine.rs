@@ -243,6 +243,45 @@ fn vault_forbidden_locations_and_ack() {
     assert!(matches!(e.state, Some(settings::ApplyState::Pending)), "거부된 값은 적용으로 치지 않음");
 }
 
+/// 지적 6·22: 복사 방식 격리에서 해시가 끝난 뒤(원본 제거 중) 원본 폴더로 옮겨 들어온 파일(이름 바꾸기 — 수정 시각 보존)과
+/// 복사해 넣은 파일(수정 시각 보존)은 보관함 사본에 없으므로 지우지 않는다 — `verified` + `source_remove_partial` 로 남긴다.
+#[test]
+fn files_arriving_after_hash_are_kept_during_source_removal() {
+    use pcdeck_core::storage::fault::{FaultHook, FaultPoint};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use xs::support::{days_ago, set_mtime};
+    let env = Env::new("q-arrive");
+    let v = vault(&env);
+    let dir = env.profile().join("dist");
+    fill(&dir, 2);
+    fill(&dir.join("sub"), 2);
+    let docs = env.profile().join("docs");
+    let (moved_src, copied_src) = (docs.join("report.docx"), docs.join("notes.txt"));
+    write(&moved_src, b"user report");
+    write(&copied_src, b"user notes");
+    set_mtime(&moved_src, days_ago(30));
+    set_mtime(&copied_src, days_ago(30));
+    let (moved_dst, copied_dst) = (dir.join("sub").join("report.docx"), dir.join("sub").join("notes.txt"));
+    let (ms, md, cs, cd) = (moved_src.clone(), moved_dst.clone(), copied_src.clone(), copied_dst.clone());
+    let fired = AtomicBool::new(false);
+    // 첫 원본 파일을 지운 직후(뿌리 폴더 목록은 읽었고 `sub` 는 아직) 사용자가 파일을 넣는다.
+    let hook: FaultHook = Box::new(move |p| {
+        if p == FaultPoint::DuringSourceRemove(1, 1) && !fired.swap(true, Ordering::SeqCst) {
+            std::fs::rename(&ms, &md).unwrap();
+            std::fs::copy(&cs, &cd).unwrap();
+        }
+        false
+    });
+    let out = put(&env, &v, &dir, &opts(Some(&hook), true));
+    assert!(exists(&moved_dst), "옮겨 들어온 파일은 남는다");
+    assert!(exists(&copied_dst), "복사해 넣은 파일은 남는다");
+    assert_eq!(std::fs::read(&moved_dst).unwrap(), b"user report");
+    assert_eq!(std::fs::read(&copied_dst).unwrap(), b"user notes");
+    assert_eq!(out.state, LedgerState::Verified, "{out:?}");
+    assert_eq!(out.note, Some(note::SOURCE_REMOVE_PARTIAL));
+    assert!(!exists(&dir.join("파일-0.bin")) && !exists(&dir.join("sub").join("파일-0.bin")), "해시한 원본은 지운다");
+}
+
 /// [남은 원본 다시 정리]: 원본 일부가 남은 `verified` 행에서, 보관함 사본과 해시가 같은 파일만 지운다.
 #[test]
 fn retry_source_removal_only_removes_verified_files() {

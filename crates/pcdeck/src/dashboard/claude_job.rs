@@ -121,15 +121,13 @@ pub(super) fn run(svc: &HookService, command: ClaudeCommand, signal: Option<Sign
     }
 }
 
-/// 화면 스레드: 대기열의 `claude_hook_config` 이벤트를 DB 에 쓴다. 앱 상태가 빌려져 있어 쓰지 못한 것은 대기열에 되돌린다.
+/// 화면 스레드: 대기열의 `claude_hook_config` 이벤트를 DB 에 쓴다. 앱 상태가 빌려져 있어 쓰지 못한 것은 대기열에 남긴다
+/// (잠금을 쥔 채 남길 것만 고른다 — 꺼냈다 되돌리는 사이에 대기열이 비어 보이지 않게, 순서도 그대로).
 pub(super) fn flush_events() {
-    let pending = std::mem::take(&mut *EVENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    for (event, level, ts) in pending {
+    EVENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&(event, level, ts)| {
         let rec = EventRecord::new(EventKind::ClaudeHookConfig, level, Actor::User, ts).detail("event", event);
-        if app::with(|a| a.write_event(&rec)).is_none() {
-            EVENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((event, level, ts));
-        }
-    }
+        app::with(|a| a.write_event(&rec)).is_none()
+    });
 }
 
 #[cfg(test)]

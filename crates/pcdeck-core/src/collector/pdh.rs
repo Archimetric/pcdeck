@@ -4,7 +4,8 @@
 //! - `PdhAddEnglishCounterW`: 카운터를 **언어 중립(영어 이름)** 으로 추가한다. `PdhAddCounter` 의 경로는
 //!   현지화돼야 해서 한국어 Windows 에서 영어 경로가 실패한다(함정) → 이 모듈은 영어 이름 API 만 쓴다.
 //! - 비율 카운터(`Pages Input/sec`, `Bytes .../sec`)는 **두 번 이상 수집**해야 값이 나온다.
-//!   그래서 [`PdhSession::collect`] 를 틱마다 부르고, 값은 직전 수집과의 사이 구간이다.
+//!   그래서 [`PdhSession::collect`] 를 표본 직전 틱과 표본 틱에 부르고(`runner::plan_tick`), 값은 직전 수집과의
+//!   사이 구간이다.
 //! - 와일드카드 경로(`(*)`)는 추가 때 펼쳐지지 않고 `PdhGetFormattedCounterArrayW` 때 인스턴스가
 //!   열거된다. 이 함수는 "필요한 크기 → 버퍼 확보 → 다시 호출" 2단계다(`PDH_MORE_DATA`).
 //! - 값 형식은 `PDH_FMT_DOUBLE`. 항목의 `CStatus` 가 `VALID_DATA`(0)·`NEW_DATA`(1) 인 것만 쓴다.
@@ -12,7 +13,6 @@
 //! 못 읽는 값은 **`None`(DB NULL)** 이고 이유는 [`Unreadable`] 로 남는다 — 호출자가
 //! `CapabilityStatus` → `capability_probe` 이벤트로 바꾼다 (AC-49).
 
-use super::disk;
 use super::os::{from_wide, wide};
 use super::pdh_agg;
 use crate::model::{CapabilityStatus, ProbeResult};
@@ -264,13 +264,9 @@ fn read_array(counter: PDH_HCOUNTER) -> Probe<Vec<(String, f64)>> {
     Err(Unreadable::error(Some(PDH_MORE_DATA)))
 }
 
-/// 시스템 드라이브 문자 (질의 대상 인스턴스를 고를 때). 못 얻으면 `None`.
-pub fn system_drive_letter() -> Option<char> {
-    disk::system_drive().ok().and_then(|(_, l)| l)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::disk;
     use super::*;
 
     #[test]

@@ -437,6 +437,89 @@ fn windows_access_denied_is_recorded_as_elevation_required() {
     assert!(fake.exists(r"\Mine"));
 }
 
+/// R-045 #24: 보관할 정의를 읽지 못하면(get_Xml 접근 거부) 지우지 않는다 — 검증·보관·기록·삭제 0, `ELEVATION_REQUIRED`.
+#[test]
+fn unreadable_definition_refuses_delete_before_vault_or_change() {
+    let e = env("tasks-xml-denied");
+    let fake = FakeTasksBackend::new();
+    fake.add(mine(r"\Mine"));
+    fake.set_xml_denied(r"\Mine");
+    let svc = service(&e, &fake);
+    let v = svc.list(e.db.conn(), NOW).unwrap();
+    let err = svc.action(e.db.conn(), &id_of(&v, r"\Mine"), TaskAction::Delete, &v.preview_token, NOW + 1).unwrap_err();
+    assert_eq!(err.code, ErrorCode::ElevationRequired);
+    assert!(fake.calls().is_empty(), "검증·삭제 호출 0: {:?}", fake.calls());
+    assert!(fake.exists(r"\Mine"));
+    assert_eq!(vault_files(&e), 0, "보관 0");
+    assert_eq!(rows(e.db.conn()), 0, "기록 0");
+}
+
+/// R-045 #24: DeleteTask 가 성공을 돌려줬는데 다시 읽으니 작업이 그대로 — `not_applied`, 보관 파일은 남는다.
+#[test]
+fn delete_reported_ok_but_task_still_present_is_not_applied() {
+    let e = env("tasks-delete-sticky");
+    let fake = FakeTasksBackend::new();
+    fake.add(mine(r"\Mine"));
+    fake.set_delete_sticky(r"\Mine");
+    let svc = service(&e, &fake);
+    let v = svc.list(e.db.conn(), NOW).unwrap();
+    let out = svc.action(e.db.conn(), &id_of(&v, r"\Mine"), TaskAction::Delete, &v.preview_token, NOW + 1).unwrap();
+    assert_eq!((out.result, out.state, out.error_code.as_deref()), (Some(ChangeResult::NotApplied), Some(ChangeState::NotApplied), Some("NOT_APPLIED")), "{out:?}");
+    assert!(fake.exists(r"\Mine"));
+    let (_, dir, result, state, code, artifact, _) = row(e.db.conn(), out.change_id.unwrap());
+    assert_eq!((dir.as_str(), result.as_str(), state.as_str(), code.as_deref()), ("delete", "not_applied", "not_applied", Some("NOT_APPLIED")));
+    let sha = artifact.expect("artifact_ref");
+    assert!(e.home.tasks_vault_dir().join(format!("{sha}.xml")).is_file(), "보관 파일은 지우지 않는다");
+    assert_eq!(fake.changes(), vec![r"delete \Mine".to_owned()]);
+}
+
+/// R-045 #24: 되돌리기 재등록을 Windows 가 거부 — 접근 거부는 `ELEVATION_REQUIRED`, 그 밖의 OS 오류는 그 번호. 원래 행 `revert_failed`, 작업은 없음.
+#[test]
+fn revert_register_refused_by_windows_is_failed_and_original_revert_failed() {
+    for (hr, want_code) in [(0x8007_0005_u32, "ELEVATION_REQUIRED"), (0x8004_0154, "0x80040154")] {
+        let e = env("tasks-register-error");
+        let fake = FakeTasksBackend::new();
+        fake.add(mine(r"\Mine"));
+        let svc = service(&e, &fake);
+        let change = delete_one(&e, &svc, r"\Mine");
+        let PreviewResult::Ready(p) = svc.revert_preview(e.db.conn(), change, NOW + 2).unwrap() else { panic!("미리보기") };
+        fake.set_register_error(Some(hr));
+        let out = svc.revert(e.db.conn(), change, Some(&p.preview_token), NOW + 3).unwrap();
+        assert_eq!(
+            (out.result, out.state, out.error_code.as_deref(), out.reason, out.original_state),
+            (Some(ChangeResult::Failed), Some(ChangeState::NotApplied), Some(want_code), Some("register_failed"), Some(ChangeState::RevertFailed)),
+            "{hr:#x}: {out:?}"
+        );
+        assert!(!fake.exists(r"\Mine"), "{hr:#x}: 등록되지 않았다");
+        assert_eq!(row(e.db.conn(), change).3, "revert_failed");
+        let (_, dir, result, _, code, _, _) = row(e.db.conn(), out.change_id.unwrap());
+        assert_eq!((dir.as_str(), result.as_str(), code.as_deref()), ("restore", "failed", Some(want_code)));
+        assert_eq!(vault_files(&e), 1, "보관 파일은 남는다(다시 시도 가능)");
+    }
+}
+
+/// R-045 #24: [실행] 을 Windows 가 거부 — 접근 거부는 `ELEVATION_REQUIRED`·`access_denied`, 그 밖의 OS 오류는 그 번호로 `failed`.
+#[test]
+fn run_refused_by_windows_records_failed_with_the_os_code() {
+    for (hr, want_code, want_reason) in [(0x8007_0005_u32, "ELEVATION_REQUIRED", Some("access_denied")), (0x8004_0154, "0x80040154", None)] {
+        let e = env("tasks-run-error");
+        let fake = FakeTasksBackend::new();
+        fake.add(mine(r"\Mine"));
+        fake.set_run_error(r"\Mine", hr);
+        let svc = service(&e, &fake);
+        let v = svc.list(e.db.conn(), NOW).unwrap();
+        let out = svc.action(e.db.conn(), &id_of(&v, r"\Mine"), TaskAction::Run, &v.preview_token, NOW + 1).unwrap();
+        assert_eq!(
+            (out.result, out.state, out.error_code.as_deref(), out.reason),
+            (Some(ChangeResult::Failed), Some(ChangeState::NotApplied), Some(want_code), want_reason),
+            "{hr:#x}: {out:?}"
+        );
+        let (_, dir, result, state, code, ..) = row(e.db.conn(), out.change_id.unwrap());
+        assert_eq!((dir.as_str(), result.as_str(), state.as_str(), code.as_deref()), ("run", "failed", "not_applied", Some(want_code)));
+        assert_eq!(fake.get(r"\Mine").unwrap().state.code(), "ready", "{hr:#x}: 실행되지 않았다");
+    }
+}
+
 // ---------------------------------------------------------------- ⑥ 불변식 3 만료
 
 #[test]

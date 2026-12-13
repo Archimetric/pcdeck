@@ -122,4 +122,13 @@ mod tests {
         assert!(overlaps(Path::new(r"C:\Users\A\AppData"), root));
         assert!(!overlaps(Path::new(r"C:\Temp\x"), root));
     }
+
+    /// 옛 `history::export::within` 이 지키던 네 경우(그 함수는 이것으로 바뀌었다).
+    #[test]
+    fn within_is_case_insensitive_and_component_bounded() {
+        assert!(within(Path::new(r"C:\Data\PcDeck\sub"), Path::new(r"c:\data\pcdeck")));
+        assert!(within(Path::new(r"C:\Data\PcDeck"), Path::new(r"c:\data\pcdeck\")));
+        assert!(!within(Path::new(r"C:\Data\PcDeck2"), Path::new(r"c:\data\pcdeck")));
+        assert!(!within(Path::new(r"C:\Data"), Path::new(r"c:\data\pcdeck")));
+    }
 }

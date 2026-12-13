@@ -246,7 +246,7 @@ mod tests {
         drop_reg(&t);
     }
 
-    /// R13 T-B5: 설치기가 푼 문서 셋은 제거 때 같이 정리된다 — 사용자가 고친 문서·목록 밖 문서(`README.txt` 등)는 그대로 남는다.
+    /// R13 T-B5 · R-044: 설치기가 푼 문서 셋과 `LICENSE.txt` 는 제거 때 같이 정리된다 — 사용자가 고친 문서·목록 밖 문서(`README.txt` 등)는 그대로 남는다.
     #[test]
     fn finish_removes_installed_documents_but_keeps_edited_ones() {
         use crate::lang::Lang;
@@ -256,17 +256,57 @@ mod tests {
         files.extend(crate::docs::files(Lang::En).into_iter().map(|(n, b)| file(n, &b)));
         install::run(&t, &files, &o).unwrap();
         let dir = t.install_dir.clone();
-        for n in crate::docs::NAMES {
+        for n in crate::docs::NAMES.iter().copied().chain([crate::docs::LICENSE_NAME]) {
             assert!(dir.join(n).is_file(), "{n} 가 풀려 있어야 한다");
         }
         std::fs::write(dir.join("PRIVACY.txt"), b"my own notes").unwrap(); // 설치 뒤 바뀜
         std::fs::write(dir.join("README.txt"), b"mine").unwrap(); // 목록 밖
         let f = finish(&t).unwrap();
         assert!(!dir.join("DISCLAIMER.txt").exists() && !dir.join("TERMS.txt").exists());
+        assert!(!dir.join("LICENSE.txt").exists(), "바뀌지 않은 LICENSE.txt 는 지워진다");
         assert_eq!(std::fs::read(dir.join("PRIVACY.txt")).unwrap(), b"my own notes");
         assert_eq!(std::fs::read(dir.join("README.txt")).unwrap(), b"mine");
         assert_eq!(f.left, vec![("PRIVACY.txt".to_owned(), "hash_mismatch".to_owned())]);
         assert!(f.registry_removed && !f.dir_removed);
+        drop_reg(&t);
+    }
+
+    /// R-044: 사용자가 고친 `LICENSE.txt` 는 해시가 달라 남기고(지우지 않은 파일로 보고), 나머지는 지운다.
+    #[test]
+    fn finish_keeps_an_edited_license_file() {
+        use crate::lang::Lang;
+        let (_d, t) = place("u-license");
+        let o = Opts { mode: Mode::Fresh, autostart: false, version: Version(0, 1, 0), install_date: "20261120".into() };
+        let mut files = vec![file(APP_EXE, b"a1"), file(HOOK_EXE, b"h1"), file(SETUP_EXE, b"s1")];
+        files.extend(crate::docs::files(Lang::Ko).into_iter().map(|(n, b)| file(n, &b)));
+        install::run(&t, &files, &o).unwrap();
+        let dir = t.install_dir.clone();
+        std::fs::write(dir.join("LICENSE.txt"), b"edited").unwrap();
+        let f = finish(&t).unwrap();
+        assert_eq!(std::fs::read(dir.join("LICENSE.txt")).unwrap(), b"edited");
+        assert_eq!(f.left, vec![("LICENSE.txt".to_owned(), "hash_mismatch".to_owned())]);
+        assert!(!dir.join("DISCLAIMER.txt").exists() && !dir.join(APP_EXE).exists());
+        drop_reg(&t);
+    }
+
+    /// R-044: 옛 설치(설치 폴더 파일 일곱 — `LICENSE.txt` 없음)의 목록을 새 설치기의 제거가 그대로 읽어 지운다 — 목록에 없는 `LICENSE.txt`(사용자가 둔 것)는 건드리지 않는다.
+    #[test]
+    fn finish_reads_an_old_seven_file_list_and_leaves_an_unlisted_license_alone() {
+        use crate::lang::Lang;
+        let (_d, t) = place("u-old7");
+        let o = Opts { mode: Mode::Fresh, autostart: false, version: Version(0, 1, 0), install_date: "20261120".into() };
+        let mut files = vec![file(APP_EXE, b"a1"), file(HOOK_EXE, b"h1"), file(SETUP_EXE, b"s1")];
+        files.extend(crate::docs::files(Lang::En).into_iter().filter(|(n, _)| *n != crate::docs::LICENSE_NAME).map(|(n, b)| file(n, &b)));
+        install::run(&t, &files, &o).unwrap();
+        let dir = t.install_dir.clone();
+        std::fs::write(dir.join("LICENSE.txt"), b"placed by the user, not in the list").unwrap();
+        let f = finish(&t).unwrap();
+        assert!(f.left.is_empty(), "{:?}", f.left);
+        for n in ["DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", APP_EXE, HOOK_EXE, SETUP_EXE, MANIFEST_NAME] {
+            assert!(!dir.join(n).exists(), "{n} 가 지워져야 한다");
+        }
+        assert_eq!(std::fs::read(dir.join("LICENSE.txt")).unwrap(), b"placed by the user, not in the list");
+        assert!(f.registry_removed && !f.dir_removed, "목록 밖 파일이 남아 있으니 폴더는 남는다");
         drop_reg(&t);
     }
 

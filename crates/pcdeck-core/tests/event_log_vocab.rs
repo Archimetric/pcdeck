@@ -27,8 +27,12 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn doc() -> String {
-    std::fs::read_to_string(repo_root().join("docs/plan/03-features.md")).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn kinds_rs() -> String {
@@ -291,7 +295,6 @@ fn ac48_sources_write_event_log_only_through_the_typed_api() {
 /// 서로 같고, 런타임 `as_str()` 도 소스 리터럴과 같다.
 #[test]
 fn ac48_kinds_source_vocabulary_equals_03_table_both_ways() {
-    let d = doc();
     let ks = parse_kinds_source(&kinds_rs());
 
     let enum_set: BTreeSet<&String> = ks.variants.iter().collect();
@@ -311,6 +314,7 @@ fn ac48_kinds_source_vocabulary_equals_03_table_both_ways() {
 
     let code_kinds: BTreeSet<String> = ks.spec_literals.values().cloned().collect();
     assert_eq!(code_kinds.len(), ks.variants.len(), "kind 문자열 중복");
+    let Some(d) = doc() else { return };
     let (only_code, only_doc) = vocab_diff(&code_kinds, &doc_kind_set(&d));
     assert!(only_code.is_empty(), "코드에는 있고 03 표에 없는 kind: {only_code:?}");
     assert!(only_doc.is_empty(), "03 표에는 있고 코드에 없는 kind: {only_doc:?}");
@@ -320,7 +324,7 @@ fn ac48_kinds_source_vocabulary_equals_03_table_both_ways() {
 /// (기존 `doc_contract` 는 코드 키 ⊆ 표 방향만 본다 — 표에만 있는 키를 이 시험이 더한다.)
 #[test]
 fn ac48_detail_keys_equal_03_table_both_ways() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     for row in event_table_rows(&d) {
         let name = backticks(&row[0]).into_iter().next().unwrap();
         let kind = EventKind::parse(&name).unwrap_or_else(|| panic!("코드에 kind {name} 없음"));
@@ -439,7 +443,7 @@ fn ac48_negative_control_source_scan_catches_out_of_table_kind_writers() {
 /// 표에 없는 kind 를 `kinds.rs` 에 넣거나(코드만) 표에서 행을 빼면(문서만) 어휘 대조가 실패한다. 키도 마찬가지.
 #[test]
 fn ac48_negative_control_vocab_and_key_diff_catch_drift() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let real = kinds_rs();
     let table = doc_kind_set(&d);
     let code_of = |src: &str| -> BTreeSet<String> { parse_kinds_source(src).spec_literals.values().cloned().collect() };

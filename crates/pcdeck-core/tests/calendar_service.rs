@@ -445,6 +445,59 @@ fn midnight_recomputes_today_without_a_new_request() {
     assert_eq!(s.handle.requests(), 1);
 }
 
+/// R-045 #9: 앱이 켜진 채 PC 시간대를 바꾸면(서울 → 뉴욕) 깨우기 한 번에 "오늘" 을 새 시간대로 다시 계산한다 — 요청 없이.
+/// 바뀌지 않았으면 변환기를 다시 열지 않는다(묻기만 한다).
+#[test]
+fn time_zone_change_recomputes_today_in_the_new_zone_without_a_request() {
+    let h = home("s4-zone-change");
+    save_address(&h.home, ADDR);
+    // 2026-11-19 03:00Z = 서울 19일 12:00 = 뉴욕 18일 22:00. 일정 05:00Z = 서울 19일 14:00 = 뉴욕 19일 00:00(뉴욕의 오늘 아님)
+    let clock = FakeClock::new(utc_of(2026, 11, 19, 3, 0));
+    let script = Script::default();
+    script.always(Ok(ics_one("주간 회의", "20261119T050000Z")));
+    let zone = Arc::new(Mutex::new("Asia/Seoul".to_owned()));
+    let asked = Arc::new(AtomicU64::new(0));
+    let (z, n) = (zone.clone(), asked.clone());
+    let handle = CalendarHandle::start_injected_with_zone_source(
+        &h.home,
+        true,
+        Box::new(Fake(script.clone())),
+        clock.clone(),
+        move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            Some(z.lock().unwrap().clone())
+        },
+        ServiceOptions::default(),
+        || {},
+    )
+    .unwrap();
+    clock.advance(30_000);
+    handle.nudge();
+    wait_until("서울 기준 오늘 일정", || handle.snapshot().items.len() == 1);
+    let snap = handle.snapshot();
+    assert_eq!(snap.day.map(|d| d.day()), Some(19));
+    assert_eq!(snap.items[0].start_local_min, 14 * 60);
+    // 바뀌지 않은 깨우기: 묻기만 하고 그대로
+    let before = asked.load(Ordering::SeqCst);
+    handle.nudge();
+    wait_until("다시 물음", || asked.load(Ordering::SeqCst) > before);
+    settle();
+    assert_eq!(handle.snapshot().day.map(|d| d.day()), Some(19));
+    // 시간대 바꿈 → 깨우기 → 뉴욕 18일, 오늘 일정 없음, 요청은 그대로 1
+    *zone.lock().unwrap() = "America/New_York".to_owned();
+    handle.nudge();
+    wait_until("뉴욕 기준 오늘", || handle.snapshot().day.is_some_and(|d| d.day() == 18));
+    assert!(handle.snapshot().items.is_empty(), "뉴욕의 18일에는 일정 없음");
+    assert_eq!(handle.requests(), 1, "다시 계산은 요청 없이");
+    // 되돌리면 다시 서울 19일
+    *zone.lock().unwrap() = "Asia/Seoul".to_owned();
+    handle.nudge();
+    wait_until("다시 서울", || handle.snapshot().items.len() == 1 && handle.snapshot().day.is_some_and(|d| d.day() == 19));
+    assert_eq!(handle.requests(), 1);
+    handle.shutdown();
+    drop(h.dir);
+}
+
 // ---------------- 운영 경로(네트워크 없이) ----------------
 
 #[test]

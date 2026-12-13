@@ -12,8 +12,12 @@ use pcdeck_core::winset::types::{ChangeResult, ChangeState, ElevationResult, Gra
 use rusqlite::Connection;
 use winset_support::*;
 
-fn doc() -> String {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap()
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn ddl(d: &str) -> &str {
@@ -27,7 +31,10 @@ fn r9(table: &str) -> &'static [&'static str] {
 /// R9_TABLES 의 CREATE·색인 = 03 §4.3 원문(글자 단위), 색인 수도 같다.
 #[test]
 fn r9_tables_match_03_verbatim() {
-    let d = doc();
+    // 문서 없이도 되는 검사 — 공개 소스 트리에서도 먼저 돈다
+    assert_eq!(migrate::SCHEMA_VERSION, 7);
+    assert_eq!(migrate::MIGRATIONS.last().unwrap().version, 7);
+    let Some(d) = doc() else { return };
     let sql = ddl(&d);
     for (table, stmts) in schema::R9_TABLES {
         let a = sql.find(&format!("CREATE TABLE {table} (")).unwrap();
@@ -39,8 +46,6 @@ fn r9_tables_match_03_verbatim() {
             assert!(sql.contains(idx));
         }
     }
-    assert_eq!(migrate::SCHEMA_VERSION, 7);
-    assert_eq!(migrate::MIGRATIONS.last().unwrap().version, 7);
 }
 
 /// v6 DB(R5 배포본) → v7: 사본이 먼저(v6 그대로), 기존 행 보존, 새 테이블 저장 정의 = 03 원문, integrity·FK 깨끗.
@@ -113,7 +118,7 @@ fn check_values(d: &str, table: &str, col: &str) -> Vec<String> {
 /// `winset::types` 열거형 = 03 §4.3 CHECK 값(순서까지). 위험 사유 조합 = CHECK 집합.
 #[test]
 fn winset_enums_match_03_check_values() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let names = |v: Vec<&str>| v.into_iter().map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(check_values(&d, "change_batches", "origin"), names(Origin::ALL.iter().map(|x| x.as_str()).collect()));
     assert_eq!(check_values(&d, "change_batches", "elevation_result"), names(ElevationResult::ALL.iter().map(|x| x.as_str()).collect()));

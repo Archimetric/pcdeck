@@ -25,6 +25,9 @@ pub enum FaultPoint {
     AfterSidecar(i64),
     /// 같은 볼륨 이름 바꾸기 OS 호출 뒤, 기록 전
     AfterRenameOs(i64),
+    /// **오류 주입(중단 아님)**: 같은 볼륨 이름 바꾸기 뒤 격리본 해시 — 훅이 `true` 면 그 해시가 읽기 오류(접근 거부)로 실패한
+    /// 것으로 한다(격리 이동과 재시작 복구 둘 다). 멈추지 않고 실패 처리 경로를 그대로 탄다.
+    HashAfterRename(i64),
     /// 다른 볼륨 복사 중 k번째 파일 뒤
     DuringCopy(i64, u64),
     /// 복사가 끝나고 해시 확인 뒤, `verified` 기록 전
@@ -53,7 +56,7 @@ pub enum FaultPoint {
     AfterPurgeOs(i64),
 }
 
-/// `true` = 여기서 중단.
+/// `true` = 여기서 중단(오류 주입 지점 `HashAfterRename` 은 그 자리의 실패).
 pub type FaultHook = Box<dyn Fn(FaultPoint) -> bool + Send + Sync>;
 
 /// 훅이 있으면 부르고, 중단이면 `true`.

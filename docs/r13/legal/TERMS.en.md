@@ -1,24 +1,25 @@
 # pcdeck Terms of Use
 
-> Version reflecting the decisions of 2026-12-07. We recommend review by a qualified lawyer before publishing.
+> Version reflecting the decisions of 2026-12-07 (sections 1, 2, and 8 revised on 2026-12-10 to match the GPL-3.0 release). We recommend review by a qualified lawyer before publishing.
 > Effective date: `<first publication date>` (the day this document is first published in the distribution repository) · Document version: draft 2
 
 By installing or running pcdeck, you agree to these Terms of Use. You can open these terms, the Disclaimer, and the Privacy Notice from the installer screen. If you do not agree, do not use pcdeck and uninstall it. The [Disclaimer](DISCLAIMER.en.md) and the [Privacy Notice](PRIVACY.en.md) are also part of these terms.
 
 ## 1. What you may use
 
-- The maker of pcdeck (the "maker") grants you the right to install and use pcdeck on your PC **free of charge**. You may use it for both personal and work purposes.
-- The rights to pcdeck's program, screens, documents, and name belong to the maker. These terms grant you a right to use pcdeck; they do not transfer those rights to you.
-- Open source components used by pcdeck are covered by their own licenses. The list and full texts are in the `THIRD_PARTY_NOTICES` file included with the distributed files, and can also be opened from the Disclaimer & Privacy section of the app's [Settings & history] screen. These terms do not reduce any right those licenses give you.
+- pcdeck is free software, released by the maker of pcdeck (the "maker") under the **GNU General Public License version 3 (GPL-3.0)**. Anyone may install and use it on their PC **free of charge**, for both personal and work purposes, and may get the source code, modify it, and share it under the conditions of that license.
+- The full license text is in the `LICENSE.txt` file in the install folder, and can also be opened from the [Documents] section of the app's [Settings] tab. The source code is in the pcdeck public repository.
+- **These Terms of Use do not reduce any right the GPL-3.0 gives you.** If this document and the GPL-3.0 disagree, the GPL-3.0 applies. This document is a plain-language guide to what you should know when using pcdeck: what to watch out for, what is not guaranteed, and the scope of liability.
+- Open source components used by pcdeck are covered by their own licenses. The list and full texts can be opened from [Open-source notices] in the [Documents] section of the app's [Settings] tab, and are also in the `THIRD_PARTY_NOTICES` file in the source code. These terms do not reduce any right those licenses give you.
 
 ## 2. What you must not do
 
 - Secretly install pcdeck on **someone else's PC** that you do not have the right to manage, or control someone else's PC through the device connection feature
-- Distribute a modified pcdeck, sell pcdeck (even the original), or make a modified version look as though the maker released it
+- Make a modified version look as though the maker released it — when you share a modified version, you must state that you modified it (GPL-3.0 section 5)
 - Alter the distributed files to add malicious code, or spread such files while claiming they are pcdeck
 - Use pcdeck for an unlawful purpose
 
-**You may give the unmodified original installer to others free of charge.** Do not modify the file, and let them know about these terms, the Disclaimer, and the Privacy Notice. The safest way is to share the address of the official distribution site.
+**You may share the installer and the source code with others under the conditions of the GPL-3.0.** Include the license text, make sure the recipient can get the source code, and if you modified anything, say so. The safest way is to share the address of the official distribution site.
 
 ## 3. What you need to do
 
@@ -63,7 +64,7 @@ Windows Update or other programs can change settings that pcdeck changed, and th
 
 - You can leave these terms at any time by uninstalling pcdeck.
 - After uninstalling, Windows settings changed by pcdeck, your data folder, and the quarantine folder remain. See section 3 of the [Disclaimer](DISCLAIMER.en.md) and section 7 of the [Privacy Notice](PRIVACY.en.md).
-- If you violate section 2, your right to use pcdeck ends.
+- If you violate the conditions of the GPL-3.0, when your rights end and how they are restored is governed by section 8 of the GPL-3.0.
 
 ## 9. Trademarks
 

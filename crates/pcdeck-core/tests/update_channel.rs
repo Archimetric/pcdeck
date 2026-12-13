@@ -5,6 +5,8 @@
 //! --test update_channel -- --ignored regenerate_update_vectors`. ECDSA 서명은 매번 달라지므로 다시 만들면 파일이 바뀐다(S7 은 그 파일을 쓴다).
 
 mod update_support;
+#[path = "common/design_docs.rs"]
+mod design_docs;
 
 use pcdeck_core::json::{self, Value};
 use pcdeck_core::update::check::{self, CheckOutcome};
@@ -154,7 +156,8 @@ fn cng_signature_is_p1363_64_bytes_and_der_is_rejected() {
 #[test]
 fn user_texts_and_reason_codes_match_03() {
     use pcdeck_core::update::state::text;
-    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap();
+    // 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 건너뛴다(`common/design_docs.rs`).
+    let Some(doc) = design_docs::read("docs/plan/03-features.md") else { return };
     let row = doc.lines().find(|l| l.starts_with("| 사용자 문구 `[R6 S4]`")).expect("03 IF-07 사용자 문구 행");
     for r in Reason::ALL {
         assert!(row.contains(&format!("`{}` \"{}\"", r.code(), r.text_ko())), "{r:?}");

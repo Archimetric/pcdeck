@@ -26,8 +26,8 @@
 //! 핸들의 최종 경로([`final_path_guid`]), 잠금 탐침([`probe_delete_lock`] — `DELETE` 접근으로 열어 보고 바로 닫음).
 
 use super::{
-    ATTR_DIRECTORY, ATTR_OFFLINE, ATTR_PINNED, ATTR_RECALL_ON_DATA_ACCESS, ATTR_RECALL_ON_OPEN, ATTR_REPARSE_POINT,
-    ATTR_SPARSE_FILE, ATTR_UNPINNED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FsError, filetime_to_unix_ms, has_recall_attrs,
+    ATTR_DIRECTORY, ATTR_OFFLINE, ATTR_RECALL_ON_DATA_ACCESS, ATTR_RECALL_ON_OPEN, ATTR_REPARSE_POINT,
+    ATTR_SPARSE_FILE, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FsError, filetime_to_unix_ms, has_recall_attrs,
     is_cloud_tag, is_name_surrogate_tag, verbatim_wide,
 };
 use crate::collector::os::{OwnedHandle, filetime_u64, win32_code};
@@ -91,14 +91,6 @@ impl DirEntry {
     /// 여는 것만으로 원격에서 가져오는 항목 — 이 모듈은 열지 않는다.
     pub fn open_would_recall(&self) -> bool {
         self.attributes & ATTR_RECALL_ON_OPEN != 0
-    }
-
-    pub fn is_pinned(&self) -> bool {
-        self.attributes & ATTR_PINNED != 0
-    }
-
-    pub fn is_unpinned(&self) -> bool {
-        self.attributes & ATTR_UNPINNED != 0
     }
 
     pub(crate) fn from_find_data(d: &WIN32_FIND_DATAW) -> DirEntry {
@@ -310,6 +302,11 @@ pub struct HandleInfo {
     pub is_directory: bool,
     pub number_of_links: u32,
     pub last_write_ms: i64,
+    /// `FILE_BASIC_INFO.ChangeTime` — 내용·속성·이름(이동 포함)이 바뀐 시각. 이동·복사가 보존하는 수정 시각과 달리 이름
+    /// 바꾸기에도 새로 잡힌다. 파일 시스템이 주지 않으면(FAT·exFAT 의 0) 아주 이른 값이 되어 비교에서 걸리지 않는다.
+    pub change_ms: i64,
+    /// `FILE_BASIC_INFO.CreationTime` — 복사로 새로 만든 파일은 새 값(0 이면 위와 같다).
+    pub creation_ms: i64,
     pub file_id: FileId,
 }
 
@@ -376,6 +373,8 @@ pub fn info_by_handle(h: HANDLE) -> Result<HandleInfo, FsError> {
         is_directory: std_info.Directory || attributes & ATTR_DIRECTORY != 0,
         number_of_links: std_info.NumberOfLinks,
         last_write_ms: filetime_to_unix_ms(u64::try_from(basic.LastWriteTime).unwrap_or(0)),
+        change_ms: filetime_to_unix_ms(u64::try_from(basic.ChangeTime).unwrap_or(0)),
+        creation_ms: filetime_to_unix_ms(u64::try_from(basic.CreationTime).unwrap_or(0)),
         file_id,
     })
 }

@@ -12,6 +12,7 @@
 //! | [`pdh_agg`] | 위 값의 집계 규칙 (GPU 엔진·디스크 인스턴스·네트워크 어댑터) | 없음(순수) |
 //! | [`netif`] | 물리 어댑터 판별 | `GetIfTable2` |
 //! | [`power`] | 배터리 사용 여부 | `GetSystemPowerStatus` |
+//! | [`avail_window`] | "최근 5분 가용 메모리 최소" — 틱 값 창 (F-01.4) | 없음(순수) |
 //! | [`cap_track`] | 능력 상태가 바뀐 것만 골라냄 (`capability_probe` 중복 방지) | 없음(순수) |
 //! | [`cpu_track`] | 프로세스별 CPU 시간 증가분 | 없음(순수) |
 //! | [`processes`] | 프로세스 목록·묶음·상위 5·"읽을 수 없음 N개" | Toolhelp, `OpenProcess`, `GetProcessMemoryInfo` |
@@ -47,7 +48,7 @@
 //! | 3 | Toolhelp 스냅샷 | `szExeFile` 와이드, 부모 번호 (S-10 행 12a) |
 //! | 4 | `PdhAddEnglishCounterW` | 언어 중립 경로. 와일드카드는 추가 때 펼쳐지지 않는다 -> 읽을 때 배열 API 로 열거 (실측: 영문 카운터 PC 에서 동작, 한글 카운터 이름 PC 는 **미검증**) |
 //! | 5 | `PdhGetFormattedCounterArrayW` | 크기 0 으로 먼저 불러 `PDH_MORE_DATA` + 필요 크기, 다음 호출에서 데이터 (2회 호출 규약) |
-//! | 6 | `PdhCollectQueryData` / `PdhGetFormattedCounterValue` | 비율 카운터는 수집을 **두 번** 해야 값이 나온다 (그래서 틱마다 수집) |
+//! | 6 | `PdhCollectQueryData` / `PdhGetFormattedCounterValue` | 비율 카운터는 수집을 **두 번** 해야 값이 나온다 (그래서 표본 직전 틱과 표본 틱에 수집 — 값은 그 두 수집 사이 구간) |
 //! | 7 | `GetSystemTimes` | 커널 시간은 유휴 시간을 포함 -> (커널+사용자−유휴)/(커널+사용자) |
 //! | 8 | `GetDiskFreeSpaceExW` | `lpFreeBytesAvailableToCaller` = 호출 사용자 기준 여유(쿼터 반영) |
 //! | 9 | `GetSystemWindowsDirectoryW` | 시스템 Windows 폴더 경로(`C:\Windows`) 의 앞 3글자 = 시스템 드라이브 |
@@ -63,6 +64,7 @@
 //! (자기 자식의 Private 작업 집합을 셀 때만 `QUERY_INFORMATION | VM_READ`), 읽기 전용이다.
 //! pcdeck 자신의 작업 집합을 줄이는 호출은 없다(F-00.1 ③).
 
+pub mod avail_window;
 pub mod cap_track;
 pub mod cpu;
 pub mod cpu_track;
@@ -84,7 +86,6 @@ pub use disk::{DISK_LOW_FREE_BYTES, DISK_LOW_FREE_PERCENT, DiskReading, disk_fre
 pub use memory::MemoryReading;
 pub use os::OsError;
 pub use pdh::{PdhPaths, PdhReadings, Probe, Unreadable};
-pub use processes::snapshot_now as snapshot_processes_now;
 pub use runner::{CollectorHandle, CollectorOptions, CollectorStats, Sink, spawn};
 pub use sampler::{FullSample, Sampler};
 pub use selfmem::SelfTracker;

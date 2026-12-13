@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `moving`, 격리본 없음·원본 있음 | 이동 전 중단 | `failed` + `interrupted_before_move`(원본 그대로) |
 //! | `moving`, 원본 없음·격리본 있음, 사이드카 방식 ≠ 복사 | 이름 바꾸기 완료 | 격리본 해시 → `source_removed` |
+//! | 〃, 격리본 해시 실패 | 격리본 확인 불가 | 덮어쓰지 않는 이름 바꾸기로 원래 자리에 되돌림 → `failed` + `move_failed`(못 하면 `unresolved`) |
 //! | `moving`, 원본·격리본 둘 다, 방식 = 이름 바꾸기 | 이름 바꾸기 완료(원위치에 새 것이 생김) | 격리본 해시 → `source_removed` |
 //! | `moving`, 원본·격리본 둘 다, 방식 ≠ 이름 바꾸기 | 복사 중단 | `failed` + `partial_copy`(부분 사본 지우지 않음) |
 //! | `moving`, 원본 없음·격리본 있음, 방식 = 복사 | 판정 불가(원본을 누가 지움) | `unresolved` |
@@ -12,6 +13,7 @@
 //! | `verified`, 원본 없음 | 원본 제거 완료(기록 전 중단) | `source_removed` |
 //! | `verified`, 원본 있음, 해시 = 원장 | 원본 제거 전 | 원본 제거 이어서 → `source_removed` |
 //! | `verified`, 원본 있음, 해시 ≠ 원장 | 원본 일부 제거(폴더)·원본 바뀜(파일) | `verified` 유지 + `source_remove_partial`/`source_changed` |
+//! | `verified` + `source_remove_partial`/`source_changed`, 원본 있음 | 이미 판정함 | 다시 해시하지 않고 그대로(사용자의 [남은 원본 다시 정리]·[복원]) |
 //! | `source_removed` + `restoring` | 복원 중단 | `restore::resume_restore` 표 |
 //! | `purging` | 비우기 중단 | 항목 폴더 없음 → `purged`(불완전 사본이면 `partial_copy_purged`), 있음 → `purge_partial` |
 //! | 보관함 볼륨 분리 | 볼 수 없음 | 손대지 않음(다음 시작에 다시) |
@@ -19,7 +21,8 @@
 use super::ledger::{self, LedgerRow, note};
 use super::sidecar::{self, Method};
 use super::{QuarantineError, QuarantineOptions};
-use crate::storage::fsops::{remove, volume};
+use crate::storage::fsops::r#move::undo_rename;
+use crate::storage::fsops::{read, volume};
 use crate::storage::types::LedgerState;
 use rusqlite::Connection;
 use std::path::PathBuf;
@@ -29,6 +32,8 @@ use std::path::PathBuf;
 pub struct RecoverReport {
     pub failed_before_move: u64,
     pub finished_rename: u64,
+    /// 이름 바꾸기 뒤 격리본 해시가 실패해 원래 자리로 되돌림(`failed` + `move_failed`)
+    pub rename_undone: u64,
     pub partial_copy: u64,
     pub resumed_removal: u64,
     pub left_verified: u64,
@@ -87,10 +92,16 @@ fn recover_row(conn: &Connection, row: &LedgerRow, opts: &QuarantineOptions<'_>,
                     rep.failed_before_move += 1;
                 }
                 (orig, true) if method == Some(Method::Rename) || (!orig && method != Some(Method::Copy)) => {
-                    match remove::hash_path(&payload, row.is_directory, &mut |_| true) {
+                    match super::r#move::hash_after_rename(&payload, row.is_directory, row.id, opts) {
                         Ok(h) => {
                             ledger::set_source_removed(conn, row.id, Some((&h.hex, h.kind, h.bytes)), None)?;
                             rep.finished_rename += 1;
+                        }
+                        // 격리본을 확인하지 못했다 — 원래 자리가 비어 있으면 덮어쓰지 않는 이름 바꾸기로 되돌린다(원본 그대로 =
+                        // `failed` + `move_failed`). 되돌리지 못하면(원위치가 차 있음·다른 볼륨 등) 지우지 않고 `unresolved`.
+                        Err(_) if !orig && undo_rename_on_recover(conn, row, &payload) => {
+                            ledger::set_failed(conn, row.id, note::MOVE_FAILED)?;
+                            rep.rename_undone += 1;
                         }
                         Err(_) => {
                             ledger::set_note(conn, row.id, Some(note::UNRESOLVED))?;
@@ -112,6 +123,10 @@ fn recover_row(conn: &Connection, row: &LedgerRow, opts: &QuarantineOptions<'_>,
             if !exists(&PathBuf::from(&row.original_path)) {
                 ledger::set_source_removed(conn, row.id, None, None)?;
                 rep.resumed_removal += 1;
+            } else if row.note_is(note::SOURCE_REMOVE_PARTIAL) || row.note_is(note::SOURCE_CHANGED) {
+                // 이미 판정을 마친 행(해시가 원장과 달랐다) — 시작 점검은 다시 해시하지 않는다(R3-D7 O-1 "해시 0"). 나가는 길은
+                // 사용자의 [남은 원본 다시 정리]·[복원].
+                rep.left_verified += 1;
             } else {
                 match super::r#move::resume_source_removal(conn, row, opts)? {
                     LedgerState::SourceRemoved => rep.resumed_removal += 1,
@@ -132,4 +147,13 @@ fn recover_row(conn: &Connection, row: &LedgerRow, opts: &QuarantineOptions<'_>,
         _ => {}
     }
     Ok(())
+}
+
+/// `moving` 행의 이름 바꾸기를 되돌린다(격리본 → 원래 자리, 덮어쓰지 않음). 성공하면 `true`.
+fn undo_rename_on_recover(conn: &Connection, row: &LedgerRow, payload: &std::path::Path) -> bool {
+    let Ok(info) = read::stat_no_follow(payload) else { return false };
+    match ledger::undo_move_ticket(conn, row, info.file_id) {
+        Ok(t) => undo_rename(&t).is_ok(),
+        Err(_) => false,
+    }
 }

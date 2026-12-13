@@ -401,8 +401,13 @@ fn install_handlers(webview: &ICoreWebView2) {
         );
         let _ = webview.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(|_, _| {
-                super::with_dash(|d| d.page_ready = true);
-                log("dashboard-page-loaded");
+                // 준비 전에 들어온 탭 요청(`open_named`)이 있으면 지금 보낸다 — 빌림이 끝난 뒤에. 페이지의 message 리스너는
+                // 본문 끝의 동기 스크립트(bridge.js·main.js)가 load 전에 달아 두므로 이 시점에는 받을 곳이 있다
+                let pending = super::with_dash(super::Dash::mark_page_ready).flatten();
+                log(&format!("dashboard-page-loaded pending_tab={}", pending.unwrap_or("-")));
+                if let Some(tab) = pending {
+                    super::push_navigate(tab);
+                }
                 Ok(())
             })),
             &mut token,

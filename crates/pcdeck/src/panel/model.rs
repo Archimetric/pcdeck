@@ -1027,8 +1027,9 @@ mod tests {
     /// R7-S1 새 문구는 03(§2.1·§2.2 끝·F-10 `[R7 S1]`)에 글자 그대로 있다 — 문구 SSOT 대조.
     #[test]
     fn r7_s1_strings_are_in_03() {
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).expect("03 읽기");
-        let s1 = doc.split("`[R7 S1]` **덱(C안 Compact Deck)**").nth(1).expect("§2.2 덱 문단");
+        // 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 None — 03 원문 대조만 건너뛰고 문구 표 쪽 단언은 그대로 돈다
+        let doc = crate::design_docs::read("docs/plan/03-features.md");
+        let s1 = doc.as_deref().map(|d| d.split("`[R7 S1]` **덱(C안 Compact Deck)**").nth(1).expect("§2.2 덱 문단"));
         // 한국어 열이 03 원문과 같다(언어 전역을 건드리지 않고 이 스레드만 한국어로 못 박는다)
         ui_text::with_lang(pcdeck_core::i18n::Lang::Ko, || {
             for w in [
@@ -1054,7 +1055,9 @@ mod tests {
                 crate::agenda_ui::open_google_calendar(),
                 pcdeck_core::calendar::GOOGLE_CALENDAR_URL,
             ] {
-                assert!(s1.contains(w), "03 §2.2 덱 문단에 없음: {w}");
+                if let Some(s1) = s1 {
+                    assert!(s1.contains(w), "03 §2.2 덱 문단에 없음: {w}");
+                }
             }
             // 코어의 한국어 문구와 같은 글자(코어는 한국어만 만든다 — 앱이 같은 값을 문구 표에서 다시 낸다)
             assert_eq!(ui_text::text("native.media.no_session"), pcdeck_core::media::ui_text::NO_SESSION);
@@ -1077,6 +1080,7 @@ mod tests {
                 assert_eq!(text::level_label(lv), lv.label_ko());
             }
         });
+        let Some(doc) = doc else { return };
         let chip = format!("\"{} 곡 제목\"", crate::media_ui::CHIP_MARK);
         assert!(doc.contains(&format!("**{}**", chip.trim_matches('"'))) || doc.contains(&chip), "03 §2.1 에 곡 칩 없음");
         assert!(doc.contains(&format!("**\"{}\"**", agenda::text::chip(12))), "03 §2.1 에 다음 일정 칩 없음");

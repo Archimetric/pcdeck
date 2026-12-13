@@ -18,6 +18,7 @@ mod dashboard;
 mod english_tests;
 mod feed;
 mod fullscreen;
+mod gdi_draw;
 mod gfx;
 mod harness;
 mod hotkey;
@@ -43,6 +44,12 @@ mod win;
 #[cfg(test)]
 #[path = "../../pcdeck-core/tests/common/test_dir.rs"]
 mod test_dir;
+
+/// 내부 설계 문서 읽기 도우미(R-044 ⓒ) — 같은 파일 한 개를 코어 시험·설치기와 함께 쓴다. 공개 소스 트리(내부 설계 문서 폴더 없음)에서는
+/// 문서 대조 시험이 건너뛴다(시험 빌드에만 있다).
+#[cfg(test)]
+#[path = "../../pcdeck-core/tests/common/design_docs.rs"]
+mod design_docs;
 
 use pcdeck_core::db::Database;
 use pcdeck_core::home::{DataHome, ProcessEnv, RunMode};

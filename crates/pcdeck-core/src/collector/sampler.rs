@@ -1,10 +1,12 @@
 //! 한 번의 수집 — 읽기 상태(CPU 이전 시각·PDH 질의·프로세스 CPU 기준)를 가진 [`Sampler`].
 //!
 //! 두 단계다.
-//! - [`Sampler::tick`]: 5초마다. 메모리·디스크(막대용 값)를 읽고, CPU 구간을 닫고, PDH 를 한 번 수집한다
-//!   (비율 카운터의 구간 경계). 가볍다.
-//! - [`Sampler::full_sample`]: 표본 간격마다. 위 틱 값 + PDH 5종 값 + 프로세스 묶음으로 `resource_samples` 한
-//!   행과 `process_snapshots` 묶음을 만든다.
+//! - [`Sampler::tick`]: 5초마다. 메모리·디스크(막대용 값)를 읽고, CPU 구간을 닫는다. 가볍다 — PDH 는 모으지 않는다.
+//! - [`Sampler::full_sample`]: 표본 간격마다. PDH 를 한 번 수집해 직전 수집과의 구간 값을 읽고, 위 틱 값 + PDH 5종
+//!   값 + 프로세스 묶음으로 `resource_samples` 한 행과 `process_snapshots` 묶음을 만든다.
+//! - [`Sampler::collect_pdh`]: 표본 **직전 틱**에만 — 비율 카운터 구간의 시작점을 잡는다. PDH 질의에는 GPU 엔진
+//!   와일드카드(인스턴스 수백 개)가 있어 틱마다 모으면 값을 쓰지 않는 수집이 대부분이었다. 두 번만 모아도
+//!   "표본 순간의 한 틱 구간" 의미(`collector` 머리말)는 그대로다. 언제 부를지는 [`super::runner`] 가 정한다.
 //!
 //! 값이 없는 칸은 `None` — 0 으로 채우지 않는다 (03 §4.1 "측정 실패"). `pagefile_used_bytes` 는 항상 `None`
 //! 이다(pagefile 사용량 출처 미정). `active_run_id` 도 여기서는 `None` 이다 — 읽기(Windows)가 아니라 DB 의 모드
@@ -29,8 +31,6 @@ pub struct TickReading {
     pub disk: Result<DiskReading, OsError>,
     /// 직전 틱과 이번 틱 사이 시스템 CPU 사용률. 첫 틱이거나 읽지 못하면 `None`.
     pub cpu_percent: Option<f64>,
-    /// PDH 수집이 실패했으면 상태 값.
-    pub pdh_collect_error: Option<u32>,
     /// 이 틱을 읽는 데 걸린 시간(마이크로초).
     pub micros: u64,
 }
@@ -54,21 +54,25 @@ pub struct Sampler {
     drive_letter: Option<char>,
     prev_times: Option<SystemTimes>,
     procs: ProcessCollector,
-    pdh_collect_error: Option<u32>,
 }
 
 impl Sampler {
     /// PDH 질의를 열고 첫 수집과 CPU 기준 시각을 잡는다(이후 한 틱 뒤부터 비율 값이 나온다).
     pub fn new(paths: &PdhPaths) -> Sampler {
-        let pdh = PdhSession::open(paths);
-        let pdh_collect_error = pdh.collect().err();
-        Sampler {
-            pdh,
+        let sampler = Sampler {
+            pdh: PdhSession::open(paths),
             drive_letter: disk::system_drive().ok().and_then(|(_, l)| l),
             prev_times: cpu::read_system_times().ok(),
             procs: ProcessCollector::new(),
-            pdh_collect_error,
-        }
+        };
+        sampler.collect_pdh();
+        sampler
+    }
+
+    /// PDH 를 한 번 수집한다 — 다음 [`Self::full_sample`] 이 읽을 비율 구간의 시작점. 실패는 여기서 따로 남기지
+    /// 않는다: 읽기 쪽이 카운터마다 못 읽은 이유를 `capability_probe` 로 남긴다.
+    pub fn collect_pdh(&self) {
+        let _ = self.pdh.collect();
     }
 
     pub fn tick(&mut self) -> TickReading {
@@ -84,21 +88,21 @@ impl Sampler {
             }
             Err(_) => None,
         };
-        self.pdh_collect_error = self.pdh.collect().err();
         TickReading {
             ts_ms,
             memory,
             disk,
             cpu_percent,
-            pdh_collect_error: self.pdh_collect_error,
             micros: started.elapsed().as_micros() as u64,
         }
     }
 
     /// 틱 값에 PDH·프로세스를 더해 표본을 만든다. 메모리를 못 읽었으면(NOT NULL 칸이라 행을 못 만든다) 오류.
+    /// PDH 는 여기서 한 번 수집해 직전 수집([`Self::collect_pdh`] 또는 이전 표본)과의 구간 값을 읽는다.
     pub fn full_sample(&mut self, tick: &TickReading) -> Result<FullSample, OsError> {
         let started = Instant::now();
         let mem = tick.memory?;
+        self.collect_pdh();
         let hardware = netif::hardware_adapter_names().unwrap_or_default();
         let pdh = self.pdh.read(self.drive_letter, &hardware);
         let (processes, process_error) = match self.procs.snapshot(tick.ts_ms) {

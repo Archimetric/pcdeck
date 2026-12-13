@@ -6,9 +6,12 @@ mod common;
 use pcdeck_core::db::{Database, isolation, migrate, schema};
 use rusqlite::{Connection, params};
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn doc_create(d: &str, table: &str) -> String {
@@ -63,13 +66,14 @@ fn upgrading_v3_db_copies_first_and_adds_r3_tables_verbatim() {
     let note_in_copy: String = copy.query_row("SELECT body FROM widget_notes", [], |r| r.get(0)).unwrap();
     assert_eq!(note_in_copy, "메모", "사본만으로 v3 상태를 되살릴 수 있다(롤백 경로)");
 
-    let d = doc();
-    for table in R3 {
-        let stored: String = db
-            .conn()
-            .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
-            .unwrap();
-        assert_eq!(format!("{stored};"), doc_create(&d, table), "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+    if let Some(d) = doc() {
+        for table in R3 {
+            let stored: String = db
+                .conn()
+                .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
+                .unwrap();
+            assert_eq!(format!("{stored};"), doc_create(&d, table), "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+        }
     }
     let indexes: Vec<String> = {
         let mut st = db

@@ -9,11 +9,12 @@ use pcdeck_core::ipc::widgets::{MediaWidgetRequest, WidgetRequest, decode_widget
 use pcdeck_core::ipc::{ModeRequest, OptimizeRequest, decode_any};
 use pcdeck_core::peers::types::MsgType;
 
-const REFUSED_TEXTS: [&str; 4] = [
+const REFUSED_TEXTS: [&str; 5] = [
     r#"{"v":1,"id":71,"cmd":"docs.get","args":{"doc":"terms"}}"#,
     r#"{"v":1,"id":72,"cmd":"docs.get"}"#,
     r#"{"v":1,"id":73,"cmd":"Docs.Get","args":{"doc":"notices"}}"#,
     r#"{"v":1,"id":74,"cmd":"docs.anything_later"}"#,
+    r#"{"v":1,"id":75,"cmd":"docs.get","args":{"doc":"license"}}"#,
 ];
 
 fn assert_refused(what: &str, id: i64, r: Result<(), RequestError>) {

@@ -6,9 +6,12 @@ use pcdeck_core::ipc::widgets::MediaWidgetCommand;
 use pcdeck_core::media::{YOUTUBE_MUSIC_URL, text as mt, ui_text};
 use pcdeck_core::modes::schedule;
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn line_with<'a>(d: &'a str, marker: &str) -> &'a str {
@@ -23,7 +26,7 @@ fn quoted(line: &str, s: &str) {
 
 #[test]
 fn s2_strings_and_commands_are_03_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = line_with(&d, "**R7 S2 구현 정정");
     for s in [
         ui_text::NO_SESSION,
@@ -61,7 +64,7 @@ fn s2_strings_and_commands_are_03_verbatim() {
 
 #[test]
 fn s3_strings_are_03_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = line_with(&d, "**R7 S3 구현 정정");
     let n = |s: String| s.replace("7", "N");
     for s in [

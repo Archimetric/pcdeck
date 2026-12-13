@@ -91,6 +91,15 @@ pub fn snooze(conn: &Connection, id: i64, until: i64) -> rusqlite::Result<bool> 
     )? == 1)
 }
 
+/// 미룬 행의 추적 끝(꺼짐 구간 — R-045 #8). 03 §4.4 그림에 `snoozed → expired` 화살표가 없어 상태 글자는 `snoozed` 그대로 두고,
+/// `expires_at_ms` = 끝난 시각, `snoozed_until_ms` = 비움으로 "더 기다리지 않음" 을 남긴다 — 다시 시작할 때 [`latest_active`] 가 거른다.
+pub fn end_snoozed(conn: &Connection, id: i64, now: i64) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "UPDATE alerts SET expires_at_ms = ?2, snoozed_until_ms = NULL WHERE id = ?1 AND state = 'snoozed'",
+        params![id, now],
+    )? == 1)
+}
+
 /// 그 규칙의 마지막 행 (id, 생성 시각) — 쿨다운 기준 (`idx_alerts_rule`).
 pub fn last_created(conn: &Connection, rule_key: &str) -> rusqlite::Result<Option<(i64, i64)>> {
     conn.query_row(
@@ -101,24 +110,30 @@ pub fn last_created(conn: &Connection, rule_key: &str) -> rusqlite::Result<Optio
     .optional()
 }
 
-/// 그 규칙의 가장 최근 `open`·`snoozed` 행 (다시 시작했을 때 이어받는다).
+/// 다시 시작했을 때 이어받을 행: 그 규칙의 **가장 최근 행 하나만** 보고, 그 행이 `open` 이거나 추적이 끝나지 않은 `snoozed`
+/// ([`end_snoozed`] 표시 없음)일 때만 돌려준다. 가장 최근 행이 끝났으면 더 오래된 행으로 거슬러 올라가지 않는다 — 옛 판이 끝 표시 없이
+/// 남긴 미룬 행이 여러 개여도 끝난 알림을 하나씩 되살리지 않게(R-045 #8).
 pub fn latest_active(conn: &Connection, rule_key: &str) -> rusqlite::Result<Option<OpenAlert>> {
-    conn.query_row(
-        "SELECT id, created_at_ms, state, snoozed_until_ms FROM alerts WHERE rule_key = ?1 AND state IN ('open', 'snoozed') \
-         ORDER BY created_at_ms DESC, id DESC LIMIT 1",
-        params![rule_key],
-        |r| {
-            let state: String = r.get(2)?;
-            let snoozed = state == "snoozed";
-            Ok(OpenAlert {
-                id: r.get(0)?,
-                created_at_ms: r.get(1)?,
-                snoozed,
-                snoozed_until_ms: if snoozed { r.get(3)? } else { None },
-            })
-        },
-    )
-    .optional()
+    let newest = conn
+        .query_row(
+            "SELECT id, created_at_ms, state, snoozed_until_ms, expires_at_ms FROM alerts WHERE rule_key = ?1 \
+             ORDER BY created_at_ms DESC, id DESC LIMIT 1",
+            params![rule_key],
+            |r| {
+                let id: i64 = r.get(0)?;
+                let created_at_ms: i64 = r.get(1)?;
+                let state: String = r.get(2)?;
+                let snoozed_until_ms: Option<i64> = r.get(3)?;
+                let expires_at_ms: Option<i64> = r.get(4)?;
+                Ok((id, created_at_ms, state, snoozed_until_ms, expires_at_ms))
+            },
+        )
+        .optional()?;
+    Ok(newest.and_then(|(id, created_at_ms, state, snoozed_until_ms, expires_at_ms)| match state.as_str() {
+        "open" => Some(OpenAlert { id, created_at_ms, snoozed: false, snoozed_until_ms: None }),
+        "snoozed" if expires_at_ms.is_none() => Some(OpenAlert { id, created_at_ms, snoozed: true, snoozed_until_ms }),
+        _ => None,
+    }))
 }
 
 /// 시험·진단용: (state, suppressed_count, expires_at_ms, snoozed_until_ms).

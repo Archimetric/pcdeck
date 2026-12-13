@@ -117,8 +117,10 @@ impl AlertEngine {
                     }
                 }
                 Decision::Expire { id, was_snoozed } => {
-                    // 03 §4.4: expired 는 open 에서만. 미룬 행은 snoozed 로 남기고 추적만 멈춘다.
-                    if !was_snoozed && store::expire(conn, id, now).is_err() {
+                    // 03 §4.4: expired 는 open 에서만. 미룬 행은 snoozed 로 남기되 추적 끝을 DB 에도 남긴다 —
+                    // 다시 시작했을 때 끝난 알림을 이어받아 다시 띄우지 않게(R-045 #8).
+                    let wrote = if was_snoozed { store::end_snoozed(conn, id, now) } else { store::expire(conn, id, now) };
+                    if wrote.is_err() {
                         self.write_failures += 1;
                     }
                     out.push(AlertEvent::Closed { id, rule, reason: CloseReason::Expired });

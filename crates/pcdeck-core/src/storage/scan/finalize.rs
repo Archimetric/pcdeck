@@ -55,16 +55,6 @@ pub const TEXT_APP_DATA_FOLDER: &str = rs::EX_APP_DATA_FOLDER.ko;
 pub const TEXT_APP_DATA_REST: &str = rs::EX_APP_DATA_REST.ko;
 pub const TEXT_LARGE_FILE_INSIDE: &str = rs::EX_LARGE_FILE_INSIDE.ko;
 
-/// "최근 N일 안에 바뀐 내용이 있어 …"(한국어 — 시험 호환).
-pub fn text_too_new(days: i64) -> String {
-    rs::EX_TOO_NEW.ko_with(&[("days", &days.to_string())])
-}
-
-/// [R12-T5] 휴지통 항목 수(스캔 때 질의한 값, 한국어 — 시험 호환).
-pub fn text_recycle_items(n: u64) -> String {
-    rs::EX_RECYCLE_ITEMS.ko_with(&[("n", &n.to_string())])
-}
-
 fn base_text(ctx: &RuleContext, kind: ItemKind) -> Explain {
     Explain::of(match kind {
         ItemKind::Builtin(r) => r.explanation_text(),

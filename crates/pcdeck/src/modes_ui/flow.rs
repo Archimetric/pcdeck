@@ -13,7 +13,7 @@
 use super::card::{self, BTN_DPI, BTN_TIMEOUT, Card, CardKind, CardWin};
 use super::model::{self, Busy, CardText, ModeSlot, Tone};
 use super::worker::{self, Job, ModeResult, Unavail};
-use super::{BubbleSpec, PreviewCtx, PreviewPhase, notify_listeners};
+use super::{BubbleSpec, PreviewCtx, PreviewPhase};
 use crate::app::{self, capture_exclude_for_new_window, log, with};
 use crate::links::{self, DashboardTab};
 use crate::ui_text;
@@ -118,11 +118,10 @@ pub fn refresh_state() {
     );
 }
 
-/// 막대·패널·트레이 다시 그리기 + 대시보드 알림 + 트리거 감시 대상 갱신.
+/// 막대·패널·트레이 다시 그리기 + 트리거 감시 대상 갱신.
 pub fn changed() {
     super::triggers::sync_watch();
     app::refresh();
-    notify_listeners();
 }
 
 // ---------------------------------------------------------------- 미리보기

@@ -17,7 +17,7 @@
 //! 쓰기 함수는 이 파일의 [`insert_pending`](선기록 — `target_ref` 를 함께 넣어야 해서 R9 `store::insert_change` 대신 같은 열거형 값으로 직접
 //! INSERT)과 R9 `store` 의 `settle_change`·`set_revert_link`·`set_original_state`·`finish_batch` 뿐이다(원래 행의 값 칸을 덮어쓰지 않는다).
 
-use super::model::{CATALOG_KEY_FOLDER, CATALOG_KEY_RUN, CATALOG_VERSION, UserSlot};
+use super::model::{CATALOG_VERSION, UserSlot};
 use crate::winset::store::{self, NewBatch};
 use crate::winset::types::{ChangeResult, ChangeState, Grade, Origin, Scope};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -86,9 +86,4 @@ pub fn target_ref_of(conn: &Connection, change_id: i64) -> rusqlite::Result<Opti
     conn.query_row("SELECT target_ref FROM setting_changes WHERE id = ?1", [change_id], |r| r.get::<_, Option<String>>(0))
         .optional()
         .map(Option::flatten)
-}
-
-/// 이 도구의 `catalog_key` 인가.
-pub fn is_startup_key(key: &str) -> bool {
-    key == CATALOG_KEY_RUN || key == CATALOG_KEY_FOLDER
 }

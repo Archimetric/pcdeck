@@ -15,18 +15,22 @@ use pcdeck_core::storage::scan::{self, CancelToken, Progress, ScanRequest};
 use pcdeck_core::storage::types::{ErrorDetail, ItemResult, RuleKind, ScanScope};
 use support::*;
 
-fn doc_section() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    let d = std::fs::read_to_string(path).unwrap();
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc_section() -> Option<String> {
+    let d = design_docs::read("docs/plan/03-features.md")?;
     let s = d.find("#### 3.4.1 내장 정리 규칙 v1").unwrap();
     let e = s + d[s..].find("**D. 분류 순서**").unwrap();
-    d[s..e].to_owned()
+    Some(d[s..e].to_owned())
 }
 
 /// 상수 15개(R12-T5)의 `rule_key`·`category`·`min_age_days`·종류(A/B/C/C′ 표)가 03 §3.4.1 원문과 같다.
 #[test]
 fn builtin_constants_match_03_tables() {
-    let doc = doc_section();
+    assert!(DIRECT_DELETE_APPROVED); // 문서 없이도 되는 검사 — 공개 소스 트리에서도 돈다
+    let Some(doc) = doc_section() else { return };
     let a_at = doc.find("**A. 직접 삭제 규칙**").unwrap();
     let b_at = doc.find("**B. 격리 이동 규칙**").unwrap();
     let c_at = doc.find("**C. 표시만 하는 규칙**").unwrap();
@@ -52,7 +56,6 @@ fn builtin_constants_match_03_tables() {
             assert_eq!(cells[4], rule.min_age_days().to_string(), "{} min_age_days", rule.key());
         }
     }
-    assert!(DIRECT_DELETE_APPROVED);
 }
 
 /// 시작 동기화: 13개 행 생성(승인 반영 종류), 다시 해도 변화 0, 손으로 바꾼 내장 행은 상수로 되돌림, 비내장 직접 삭제

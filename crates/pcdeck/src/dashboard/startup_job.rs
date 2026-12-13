@@ -19,6 +19,7 @@
 //! 빌드는 아무것도 읽지도 쓰지도 않는 뒷단([`AppStartupBackend::Inert`])을 쓴다. 운영 결과물에는 가짜 뒷단이 컴파일되지 않는다(`cfg`).
 //! 가짜 뒷단에는 캡처용 가짜 항목 여섯 개가 심겨 있다(R13 T-P — `startup_demo.rs`, 같은 `cfg`).
 
+use super::job_util::{log_short as short, open_job_db};
 use crate::app;
 use pcdeck_core::db::Database;
 use pcdeck_core::error::{CoreError, ErrorCode};
@@ -202,13 +203,7 @@ pub fn unavailable() -> CoreError {
 pub fn run(command: StartupCommand, procs: Option<ProcessSnapshot>) -> Result<Value, CoreError> {
     let Some(inst) = installed() else { return Err(unavailable()) };
     let now = pcdeck_core::now_ms();
-    let db = match Database::open(&inst.home, pcdeck_core::APP_VERSION, now) {
-        Ok(db) => db,
-        Err(e) => {
-            app::log(&format!("startup-tools db-open-failed {}", short(&e.to_string())));
-            return Err(CoreError::new(ErrorCode::Internal));
-        }
-    };
+    let db = open_job_db(&inst.home, "startup-tools", now)?;
     let name = command.name();
     let result = handle_limited_with_memory(Arc::clone(&inst.service), db, command, now, i18n::current(), procs);
     // 로그에는 명령 이름과 결과 코드만(항목 이름·명령줄·경로 없음 — M-7 ③)
@@ -217,11 +212,6 @@ pub fn run(command: StartupCommand, procs: Option<ProcessSnapshot>) -> Result<Va
         Err(e) => app::log(&format!("startup-tools cmd={name} error={}", e.code.as_str())),
     }
     result
-}
-
-/// 오류 글자는 기록에 한 줄·짧게(제어 문자 없이).
-fn short(s: &str) -> String {
-    s.chars().take(60).filter(|c| !c.is_control()).collect()
 }
 
 /// 시험: 서비스 자리를 이 뒷단·데이터 폴더로 채운다(`None` 이면 비운다). 시험끼리는 [`test_lock`] 으로 줄 세운다.

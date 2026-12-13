@@ -18,8 +18,12 @@ const ID_SELF: &str = "11111111111111111111111111111111";
 const ID_TRUSTED: &str = "22222222222222222222222222222222";
 const ID_REVOKED: &str = "33333333333333333333333333333333";
 
-fn doc() -> String {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap()
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn doc_create(d: &str, table: &str) -> String {
@@ -206,11 +210,13 @@ fn upgrading_v5_copies_first_keeps_rows_and_children_and_matches_native_definiti
     assert_clean(c);
 
     // 저장된 정의 = 03 원문 = 원문 CREATE 로 만든 DB
-    let d = doc();
+    let d = doc(); // 공개 소스 트리에서는 None — 03 원문 대조만 건너뛰고 나머지 단언은 그대로 돈다
     let nat = native();
     for table in ["devices", "pairing_attempts"] {
         let stored = stored_sql(c, table);
-        assert_eq!(format!("{stored};"), doc_create(&d, table), "{table}: 저장 정의가 03 원문과 다름");
+        if let Some(d) = &d {
+            assert_eq!(format!("{stored};"), doc_create(d, table), "{table}: 저장 정의가 03 원문과 다름");
+        }
         assert_eq!(stored, stored_sql(&nat, table), "{table}: 원문 CREATE 로 만든 DB 와 저장 정의가 다름");
         assert_eq!(xinfo(c, table), xinfo(&nat, table), "{table}: 열 정보가 원문 CREATE 와 다름");
         assert_eq!(indexes_of(c, table), indexes_of(&nat, table), "{table}: 색인");

@@ -10,17 +10,15 @@
 //! 누르면 주 창에 `WM_APP_MODE_UI`(wParam = 종류 << 8 | 버튼 번호)를 게시하고, 주 창이 `modes_ui::flow` 를 부른다.
 //! 창 텍스트 = 접근성 이름 = 그린 글자(발표 모드 가림 포함).
 
-use super::model::{CardText, Tone};
+use super::model::CardText;
 use crate::app::{self, UiError, WM_APP_MODE_UI};
+use crate::gdi_draw::{MemDc, Wrap, draw_line, draw_wrapped, fill_rect, fill_round, tone_color};
 use crate::theme::{self, Color};
 use crate::win::{self, Font, px};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateRoundRectRgn, CreateSolidBrush, DT_CALCRECT,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint,
-    FillRect, GetStockObject, HDC, HGDIOBJ, InvalidateRect, NULL_PEN, PAINTSTRUCT, RoundRect, SRCCOPY, SelectObject,
-    SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
+    BeginPaint, CreateRoundRectRgn, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_WORDBREAK, DeleteObject, DrawTextW,
+    EndPaint, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT, SelectObject, SetBkMode, SetWindowRgn, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW,
@@ -346,97 +344,46 @@ pub fn show(hwnd: HWND, auto_close_ms: Option<u32>) {
     }
 }
 
-fn draw_text(hdc: HDC, font: &Font, text: &str, rect: RECT, color: (u8, u8, u8), align: u32) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = rect;
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(
-            DT_SINGLELINE.0 | DT_VCENTER.0 | DT_NOPREFIX.0 | DT_END_ELLIPSIS.0 | align,
-        );
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
-}
-
-/// 여러 줄로 감아 그린다(위에서부터, 단어 단위 — 재기와 같은 형식).
-fn draw_text_wrapped(hdc: HDC, font: &Font, text: &str, rect: RECT, color: (u8, u8, u8), top_inset: i32) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = RECT { top: rect.top + top_inset, ..rect };
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_LEFT.0 | DT_TOP.0);
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
-}
-
-fn fill_round(hdc: HDC, r: RECT, radius: i32, color: (u8, u8, u8)) {
-    unsafe {
-        let b = CreateSolidBrush(theme::c(color));
-        let ob = SelectObject(hdc, HGDIOBJ(b.0));
-        let op = SelectObject(hdc, GetStockObject(NULL_PEN));
-        let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-        SelectObject(hdc, op);
-        SelectObject(hdc, ob);
-        let _ = DeleteObject(HGDIOBJ(b.0));
-    }
-}
-
-fn tone_color(t: Tone) -> (u8, u8, u8) {
-    match t {
-        Tone::Normal => theme::get(Color::Text),
-        Tone::Muted => theme::get(Color::Muted),
-        Tone::Warn => theme::level_rgb(pcdeck_core::model::GaugeLevel::Caution),
-    }
-}
-
 fn draw(hdc: HDC, c: &CardWin) {
     let l = &c.layout;
+    let full = RECT { left: 0, top: 0, right: l.w, bottom: l.h };
+    let buf = MemDc::compatible(hdc, l.w, l.h);
+    let mem = buf.dc;
+    fill_rect(mem, &full, theme::get(Color::Bg));
     unsafe {
-        let mem = CreateCompatibleDC(Some(hdc));
-        let bmp = CreateCompatibleBitmap(hdc, l.w, l.h);
-        let old = SelectObject(mem, HGDIOBJ(bmp.0));
-        let bg = CreateSolidBrush(theme::c(theme::get(Color::Bg)));
-        FillRect(mem, &RECT { left: 0, top: 0, right: l.w, bottom: l.h }, bg);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
         SetBkMode(mem, TRANSPARENT);
-        draw_text(mem, &c.fonts.title, &c.card.text.title, l.title, theme::get(Color::Text), DT_LEFT.0);
-        for (i, ((line, tone), r)) in c.card.text.lines.iter().zip(&l.lines).enumerate() {
-            if l.multi.get(i).copied().unwrap_or(false) {
-                draw_text_wrapped(mem, &c.fonts.body, line, *r, tone_color(*tone), px(c.dpi, 1.5));
-            } else {
-                draw_text(mem, &c.fonts.body, line, *r, tone_color(*tone), DT_LEFT.0);
-            }
-        }
-        let rad = px(c.dpi, 8.0);
-        for (b, (_, r)) in c.card.buttons.iter().zip(&l.buttons) {
-            let (fill, ink) = if !b.enabled {
-                (theme::get(Color::CardBtn), theme::get(Color::Dim))
-            } else if b.id == c.card.buttons[0].id {
-                (theme::get(Color::CardAccent), theme::get(Color::OnCardAccent)) // 첫 버튼 = 주 동작
-            } else {
-                (theme::get(Color::CardBtn), theme::get(Color::Text))
-            };
-            // 누를 수 없는 버튼 = 채움 없이 가장자리만(D-10 — 어두운 실선·밝은/고대비 점선, 글자 `Dim`). 보통 버튼의 선은 `theme::button_edge` 표
-            if b.enabled {
-                fill_round(mem, *r, rad, fill);
-            }
-            if let Some(e) = theme::button_edge(if b.enabled { theme::BtnState::Normal } else { theme::BtnState::Disabled }) {
-                win::stroke_round_styled(mem, *r, rad, c.dpi, e.color, e.dashed);
-            }
-            draw_text(mem, &c.fonts.body, &b.label, *r, ink, DT_CENTER.0);
-        }
-        if let Some(e) = theme::edge() {
-            win::stroke_round(mem, RECT { left: 0, top: 0, right: l.w - 1, bottom: l.h - 1 }, l.radius * 2, c.dpi, e);
-        }
-        let _ = BitBlt(hdc, 0, 0, l.w, l.h, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
-        let _ = DeleteDC(mem);
     }
+    draw_line(mem, &c.fonts.title, &c.card.text.title, l.title, theme::get(Color::Text), DT_LEFT.0);
+    // 여러 줄은 위에서부터 단어 단위로 감는다(재기 `layout_measured` 와 같은 형식)
+    for (i, ((line, tone), r)) in c.card.text.lines.iter().zip(&l.lines).enumerate() {
+        if l.multi.get(i).copied().unwrap_or(false) {
+            draw_wrapped(mem, &c.fonts.body, line, *r, tone_color(*tone), Wrap { top_inset: px(c.dpi, 1.5), ellipsis: false });
+        } else {
+            draw_line(mem, &c.fonts.body, line, *r, tone_color(*tone), DT_LEFT.0);
+        }
+    }
+    let rad = px(c.dpi, 8.0);
+    for (b, (_, r)) in c.card.buttons.iter().zip(&l.buttons) {
+        let (fill, ink) = if !b.enabled {
+            (theme::get(Color::CardBtn), theme::get(Color::Dim))
+        } else if b.id == c.card.buttons[0].id {
+            (theme::get(Color::CardAccent), theme::get(Color::OnCardAccent)) // 첫 버튼 = 주 동작
+        } else {
+            (theme::get(Color::CardBtn), theme::get(Color::Text))
+        };
+        // 누를 수 없는 버튼 = 채움 없이 가장자리만(D-10 — 어두운 실선·밝은/고대비 점선, 글자 `Dim`). 보통 버튼의 선은 `theme::button_edge` 표
+        if b.enabled {
+            fill_round(mem, *r, rad, fill);
+        }
+        if let Some(e) = theme::button_edge(if b.enabled { theme::BtnState::Normal } else { theme::BtnState::Disabled }) {
+            win::stroke_round_styled(mem, *r, rad, c.dpi, e.color, e.dashed);
+        }
+        draw_line(mem, &c.fonts.body, &b.label, *r, ink, DT_CENTER.0);
+    }
+    if let Some(e) = theme::edge() {
+        win::stroke_round(mem, RECT { left: 0, top: 0, right: l.w - 1, bottom: l.h - 1 }, l.radius * 2, c.dpi, e);
+    }
+    buf.blit(hdc, &full);
 }
 
 fn post(kind: CardKind, id: u8) {
@@ -506,6 +453,7 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modes_ui::model::Tone;
 
     fn card(n_lines: usize, buttons: &[(u8, &str, bool)]) -> Card {
         Card::new(

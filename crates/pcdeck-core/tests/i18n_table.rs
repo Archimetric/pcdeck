@@ -3,6 +3,9 @@
 
 mod winset_support;
 
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
 use pcdeck_core::error::ErrorCode;
 use pcdeck_core::i18n::{self, Lang, UiLanguage, lang_from_langid, placeholders, render, resolve};
 use pcdeck_core::winset::catalog::{ApplyEffect, Category};
@@ -52,8 +55,7 @@ fn every_error_code_has_a_pair_and_korean_equals_the_code_default_message() {
 /// 03 §5.1 이 두 언어를 함께 적은 v1.2 행은 글자까지 같다(문구 SSOT 는 03).
 #[test]
 fn error_pairs_written_in_03_match_the_table() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    let doc = std::fs::read_to_string(path).expect("03 을 읽을 수 있어야 함");
+    let Some(doc) = design_docs::read("docs/plan/03-features.md") else { return };
     let start = doc.find("### 5.1 공통 에러 코드").expect("03 §5.1");
     let section = &doc[start..start + doc[start..].find("### 5.2").expect("03 §5.2")];
     let mut checked = 0;

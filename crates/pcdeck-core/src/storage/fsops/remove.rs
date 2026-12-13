@@ -255,11 +255,17 @@ pub fn remove_regenerable(proof: RegenerableProof, step: Step<'_>) -> RemoveRepo
     remove_tree(&target, proof.file_id(), proof.is_directory(), keep_root, &|info: &HandleInfo| proof.file_old_enough(info.last_write_ms), step)
 }
 
-/// 해시가 같음을 확인한 사본의 한쪽을 지운다. 해시를 시작한 시각 뒤에 수정된 파일은 지우지 않는다(남으면 부분 제거 —
-/// 호출자가 `source_remove_partial` 로 표시).
+/// 해시가 같음을 확인한 사본의 한쪽을 지운다. 해시를 시작한 시각 뒤에 수정·생성되었거나 이름이 바뀐(옮겨 들어온) 파일은
+/// 지우지 않는다 — 수정 시각만 보면 이동·복사가 보존한 옛 수정 시각 때문에 해시 뒤 들어온 파일(보관함 사본에 없음)까지
+/// 지운다. 남으면 부분 제거(호출자가 `source_remove_partial` 로 표시).
 pub fn remove_verified_duplicate(proof: VerifiedDuplicateProof, step: Step<'_>) -> RemoveReport {
     let cutoff = proof.hashed_at_ms;
-    remove_tree(&proof.target, proof.target_id, proof.is_dir, false, &|info: &HandleInfo| info.last_write_ms <= cutoff, step)
+    remove_tree(&proof.target, proof.target_id, proof.is_dir, false, &|info: &HandleInfo| unchanged_since(info, cutoff), step)
+}
+
+/// 해시 시작 시각(`cutoff`) 뒤로 수정·속성/이름 변경·생성이 하나도 없는가.
+fn unchanged_since(info: &HandleInfo, cutoff: i64) -> bool {
+    info.last_write_ms <= cutoff && info.change_ms <= cutoff && info.creation_ms <= cutoff
 }
 
 /// 격리 항목 폴더 하나(`payload\…` + 사이드카)를 영구 삭제한다. 되돌릴 수 없다(F-03.10).
@@ -337,7 +343,8 @@ fn remove_tree(
     };
     if !root_is_dir {
         drop(root_h);
-        match delete_file(root, &prefix, deletable, &mut r) {
+        // 다시 연 것이 증서의 그 파일인지 파일 ID 로 한 번 더 본다(닫고 다시 여는 틈에 같은 이름으로 바뀌어 들어온 파일 거부).
+        match delete_file(root, &prefix, deletable, Some(root_id)) {
             FileOutcome::Removed(bytes, fb) => {
                 r.files_removed += 1;
                 r.bytes_removed += bytes;
@@ -372,7 +379,7 @@ fn remove_tree(
             }
             continue;
         }
-        // 들어가기 전에 다시 따라가지 않고 열어 본다(미리보기 뒤 정션 교체 반증).
+        // 들어가기 전에 다시 따라가지 않고 열어 본다(미리보기 뒤 정션 교체 반증). 루트는 증서의 파일 ID 와도 같아야 한다.
         match read::stat_no_follow(&dir) {
             Ok(i) if i.is_name_surrogate() || i.is_cloud_placeholder() => {
                 r.refused += 1;
@@ -381,6 +388,10 @@ fn remove_tree(
             Ok(i) if !i.is_directory => {
                 r.refused += 1;
                 continue;
+            }
+            Ok(i) if is_root && i.file_id != root_id => {
+                r.root_mismatch = true;
+                return r;
             }
             Ok(_) => {}
             Err(e) if e.is_not_found() => continue,
@@ -409,7 +420,7 @@ fn remove_tree(
                 stack.push((child, false));
                 continue;
             }
-            match delete_file(&child, &prefix, deletable, &mut r) {
+            match delete_file(&child, &prefix, deletable, None) {
                 FileOutcome::Removed(bytes, fb) => {
                     r.files_removed += 1;
                     r.bytes_removed += bytes;
@@ -449,8 +460,9 @@ fn open_err(e: &FsError) -> FileOutcome {
     }
 }
 
-/// 파일 하나: 따라가지 않고 열고 → 확인 → 같은 핸들로 처분.
-fn delete_file(path: &Path, prefix: &str, deletable: &dyn Fn(&HandleInfo) -> bool, _r: &mut RemoveReport) -> FileOutcome {
+/// 파일 하나: 따라가지 않고 열고 → 확인 → 같은 핸들로 처분. `expected` 가 있으면(증서의 대상 파일 자신) 연 파일의 ID 가
+/// 그것과 같아야 한다 — 다르면 손대지 않는다(`Refused`).
+fn delete_file(path: &Path, prefix: &str, deletable: &dyn Fn(&HandleInfo) -> bool, expected: Option<FileId>) -> FileOutcome {
     let h = match open_no_follow(path, DELETE_ACCESS | FILE_READ_ATTRIBUTES.0) {
         Ok(h) => h,
         Err(e) => return open_err(&e),
@@ -460,6 +472,9 @@ fn delete_file(path: &Path, prefix: &str, deletable: &dyn Fn(&HandleInfo) -> boo
         Err(_) => return FileOutcome::Error,
     };
     if info.is_name_surrogate() || info.is_cloud_placeholder() || info.is_directory {
+        return FileOutcome::Refused;
+    }
+    if expected.is_some_and(|id| id != info.file_id) {
         return FileOutcome::Refused;
     }
     match read::final_path_guid(h.0) {
@@ -531,6 +546,15 @@ fn dispose(h: &OwnedHandle, path: &Path, attributes: u32) -> Result<bool, FsErro
     }
 }
 
+/// 시험 전용: `path` 에 고전 처분(닫을 때 삭제)을 건 핸들을 돌려준다. 쥐고 있는 동안 다른 열기는 삭제 대기로 접근 거부다.
+/// D-9 ① 삭제 호출을 이 파일 밖에 두지 않으려고 여기에 둔다(R-045 G3 `any_locked` 시험). 시험 트리 안 파일에만 쓴다.
+#[cfg(test)]
+pub(crate) fn hold_delete_pending_for_test(path: &Path) -> OwnedHandle {
+    let h = open_no_follow(path, DELETE_ACCESS | FILE_READ_ATTRIBUTES.0).unwrap();
+    set_info(h.0, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true }, "SetFileInformationByHandle(FileDispositionInfo)").unwrap();
+    h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,6 +600,55 @@ mod tests {
         let rep = remove_regenerable(proof_a, &mut |_| true);
         assert!(rep.complete(), "{rep:?}");
         assert!(!a.exists() && b.join("x.tmp").exists(), "A 증서는 A 만");
+    }
+
+    /// 지적 28: 파일 하나를 지울 때 다시 연 파일의 ID 가 증서의 ID 와 다르면(닫고 다시 여는 틈에 같은 이름으로 바뀌어 들어옴)
+    /// 지우지 않는다. 시험 트리(`%TEMP%\pcdeck-r3\t3id-…`) 안.
+    #[test]
+    fn delete_file_refuses_a_different_file_under_the_proven_name() {
+        let run = crate::test_dir::fresh_path("pcdeck-r3", "t3id");
+        crate::test_dir::own(&run); // 이 시험 묶음이 끝날 때 정리(R-018)
+        std::fs::create_dir_all(&run).unwrap();
+        let proven = run.join("proven.bin");
+        let other = run.join("other.bin");
+        std::fs::write(&proven, b"proven").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        let proven_id = read::stat_no_follow(&proven).unwrap().file_id;
+        let h = open_no_follow(&other, FILE_READ_ATTRIBUTES.0).unwrap();
+        let prefix = lower(&read::final_path_guid(h.0).unwrap());
+        drop(h);
+        let o = delete_file(&other, &prefix, &|_| true, Some(proven_id));
+        assert!(matches!(o, FileOutcome::Refused), "증서와 다른 파일 ID = 거부");
+        assert!(other.exists(), "다른 파일은 남는다");
+        let h = open_no_follow(&proven, FILE_READ_ATTRIBUTES.0).unwrap();
+        let prefix = lower(&read::final_path_guid(h.0).unwrap());
+        drop(h);
+        let o = delete_file(&proven, &prefix, &|_| true, Some(proven_id));
+        assert!(matches!(o, FileOutcome::Removed(6, _)), "같은 ID 면 지운다");
+        assert!(!proven.exists());
+    }
+
+    /// 지적 6: 해시 시작 시각 뒤의 수정·변경(이름 바꾸기 포함)·생성 중 하나라도 있으면 검증된 사본 삭제 대상이 아니다.
+    #[test]
+    fn unchanged_since_checks_write_change_and_creation_times() {
+        let base = HandleInfo {
+            attributes: 0,
+            reparse_tag: 0,
+            allocation_size: 0,
+            end_of_file: 0,
+            is_directory: false,
+            number_of_links: 1,
+            last_write_ms: 100,
+            change_ms: 100,
+            creation_ms: 100,
+            file_id: FileId { volume_serial: 1, id: [0; 16], source: read::FileIdSource::FileIdInfo },
+        };
+        assert!(unchanged_since(&base, 100));
+        assert!(!unchanged_since(&HandleInfo { last_write_ms: 101, ..base }, 100), "해시 뒤 수정");
+        assert!(!unchanged_since(&HandleInfo { change_ms: 101, ..base }, 100), "해시 뒤 이름 바꾸기로 옮겨 들어옴(수정 시각 보존)");
+        assert!(!unchanged_since(&HandleInfo { creation_ms: 101, ..base }, 100), "해시 뒤 복사로 새로 생김(수정 시각 보존)");
+        // ChangeTime 을 주지 않는 파일 시스템(0 → 아주 이른 값)은 나머지 둘로만 판정
+        assert!(unchanged_since(&HandleInfo { change_ms: crate::storage::fsops::filetime_to_unix_ms(0), ..base }, 100));
     }
 
     #[test]

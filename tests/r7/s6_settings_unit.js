@@ -189,6 +189,33 @@ async function main() {
   opts = options(w.$('in-bar_monitor'));
   check('가상 숨기기 끔 → "디스플레이 5 · 1920×1080 · 가상" 보임', opts.some((o) => o.text === '디스플레이 5 · 1920×1080' + S.virtualSuffix), opts);
 
+  // R-045 G10(14): 5초 갱신은 모니터 고르기 칸을 값이 바뀔 때만, 그리고 사용자가 그 칸에 있지 않을 때만 다시 그린다
+  // (선택지를 지우고 다시 만들면 펼쳐 둔 목록이 닫히거나 강조가 저장값으로 되돌아간다)
+  {
+    const sel = w.$('in-bar_monitor');
+    const before = sel.children.slice();
+    await w.PC.settings.refresh();
+    await settle();
+    check('(R-045 14) 목록·저장값이 같으면 선택지 요소를 다시 만들지 않는다', sel.children.length === before.length && sel.children.every((o, i) => o === before[i]), options(sel));
+    const orig = core['bar.monitors'];
+    core['bar.monitors'] = () => {
+      const r = orig();
+      r.monitors.push({ id: D(3), number: 3, width: 1280, height: 1024, primary: false, virtual: false });
+      return r;
+    };
+    sel.focus();
+    await w.PC.settings.refresh();
+    await settle();
+    check('(R-045 14) 사용자가 고르기 칸에 있는 동안은 목록이 바뀌어도 다시 그리지 않는다', sel.children.length === before.length && sel.children.every((o, i) => o === before[i]), options(sel));
+    w.doc.activeElement = w.doc.body;
+    await w.PC.settings.refresh();
+    await settle();
+    check('(R-045 14) 칸을 떠난 뒤 갱신에서 바뀐 목록이 보인다', options(sel).some((o) => o.value === D(3)) && sel.value === 'primary', options(sel));
+    core['bar.monitors'] = orig;
+    await w.PC.settings.refresh();
+    await settle();
+  }
+
   // 4) 모니터 고르기 → config.set bar_monitor=\\.\DISPLAY2
   w.$('in-bar_monitor').value = D(2);
   change(w.$('in-bar_monitor'));

@@ -8,8 +8,12 @@ use pcdeck_core::db::isolation;
 use pcdeck_core::db::{Database, migrate, schema};
 use rusqlite::Connection;
 
-fn doc() -> String {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap()
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn doc_create(d: &str, table: &str) -> String {
@@ -58,13 +62,14 @@ fn upgrading_v4_db_copies_first_and_adds_claude_tables_verbatim() {
     let scans_in_copy: i64 = copy.query_row("SELECT count(*) FROM cleanup_scans", [], |r| r.get(0)).unwrap();
     assert_eq!(scans_in_copy, 1, "사본만으로 v4 상태를 되살릴 수 있다(롤백 경로)");
 
-    let d = doc();
-    for table in R4 {
-        let stored: String = db
-            .conn()
-            .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
-            .unwrap();
-        assert_eq!(format!("{stored};"), doc_create(&d, table), "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+    if let Some(d) = doc() {
+        for table in R4 {
+            let stored: String = db
+                .conn()
+                .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
+                .unwrap();
+            assert_eq!(format!("{stored};"), doc_create(&d, table), "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+        }
     }
     let indexes: Vec<String> = {
         let mut st = db
@@ -86,19 +91,20 @@ fn upgrading_v4_db_copies_first_and_adds_claude_tables_verbatim() {
 /// 상태·출처 열거형 = 03 §4.3 CHECK 값(순서까지). CHECK 밖 값은 DB 가 거부한다.
 #[test]
 fn claude_enums_match_03_check_values_and_check_is_enforced() {
-    let d = doc();
-    let check_of = |table: &str, col: &str| -> Vec<String> {
-        let body = doc_create(&d, table);
-        let line = body.lines().find(|l| l.trim_start().starts_with(&format!("{col} "))).unwrap().to_owned();
-        let inside = &line[line.find(" IN (").unwrap() + 5..];
-        let inside = &inside[..inside.find(')').unwrap()];
-        inside.split(',').map(|v| v.trim().trim_matches('\'').to_owned()).collect()
-    };
-    let statuses: Vec<String> = SessionStatus::ALL.iter().map(|s| s.as_str().to_owned()).collect();
-    assert_eq!(check_of("claude_sessions", "status"), statuses);
-    let sources: Vec<String> = SignalSource::ALL.iter().map(|s| s.as_str().to_owned()).collect();
-    assert_eq!(check_of("claude_sessions", "status_source"), sources);
-    assert_eq!(check_of("claude_events", "source"), sources);
+    if let Some(d) = doc() {
+        let check_of = |table: &str, col: &str| -> Vec<String> {
+            let body = doc_create(&d, table);
+            let line = body.lines().find(|l| l.trim_start().starts_with(&format!("{col} "))).unwrap().to_owned();
+            let inside = &line[line.find(" IN (").unwrap() + 5..];
+            let inside = &inside[..inside.find(')').unwrap()];
+            inside.split(',').map(|v| v.trim().trim_matches('\'').to_owned()).collect()
+        };
+        let statuses: Vec<String> = SessionStatus::ALL.iter().map(|s| s.as_str().to_owned()).collect();
+        assert_eq!(check_of("claude_sessions", "status"), statuses);
+        let sources: Vec<String> = SignalSource::ALL.iter().map(|s| s.as_str().to_owned()).collect();
+        assert_eq!(check_of("claude_sessions", "status_source"), sources);
+        assert_eq!(check_of("claude_events", "source"), sources);
+    }
     for s in SessionStatus::ALL {
         assert_eq!(SessionStatus::parse(s.as_str()), Some(s));
     }

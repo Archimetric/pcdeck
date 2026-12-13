@@ -12,6 +12,7 @@ use super::test_control::run_command;
 use super::tray_menu::on_tray;
 use super::visibility::{check_fullscreen, close_panel};
 use super::{APP, UiError, log, with};
+use crate::dashboard::WM_APP_DASH_JOBS;
 use crate::dashboard::update_job::WM_APP_UPDATE;
 use crate::harness::Control;
 use crate::hotkey::HotkeyId;
@@ -54,6 +55,7 @@ pub const WM_APP_CALENDAR: u32 = WM_APP + 13;
 pub const WM_APP_LANGUAGE: u32 = WM_APP + 15;
 /// 화면 테마를 다시 정하라 → 바뀌었으면 네이티브 창 전부 다시 그리기 (`app::theme_switch`, SPEC-R13 D-8)
 pub const WM_APP_THEME: u32 = WM_APP + 16;
+// 대시보드 창이 받지 못한 작업 응답 정리 — `dashboard::WM_APP_DASH_JOBS`(= WM_APP + 17, 대시보드 작업 스레드·창 파괴 → `dashboard::on_orphan_job_replies`)
 /// winuser.h `PBT_APMRESUMEAUTOMATIC`·`PBT_APMRESUMESUSPEND` — 절전에서 깨어남(`WM_POWERBROADCAST` 의 wParam)
 const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
 const PBT_APMRESUMESUSPEND: usize = 0x7;
@@ -124,6 +126,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             | WM_APP_UPDATE
             | WM_APP_LANGUAGE
             | WM_APP_THEME
+            | WM_APP_DASH_JOBS
             | WM_HOTKEY
             | WM_CLOSE
     )
@@ -201,6 +204,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_APP_THEME => {
             super::theme_switch::on_theme_message();
+            LRESULT(0)
+        }
+        WM_APP_DASH_JOBS => {
+            crate::dashboard::on_orphan_job_replies();
             LRESULT(0)
         }
         // SPEC-R13 D-8: Windows 고대비·앱 모드·시스템 색이 바뀌었을 수 있다 → 우리 메시지로 게시해 다시 판정(바뀌었을 때만 다시 그림).
@@ -297,5 +304,43 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dashboard::job_queue_test::{self as queue, MessageWindow};
+
+    /// 주 창 자리에 메시지 전용 창을 두고 프로시저를 이 스레드에서 직접 부른다(앱 상태 없음 = 빌림 없음).
+    fn settle(main: &MessageWindow) -> LRESULT {
+        // SAFETY: 이 스레드가 만든 창 핸들과 매개변수 없는 우리 메시지다.
+        unsafe { main_proc(main.0, WM_APP_DASH_JOBS, WPARAM(0), LPARAM(0)) }
+    }
+
+    #[test]
+    fn the_dashboard_settle_message_empties_the_job_queue() {
+        let _g = queue::lock();
+        queue::clear();
+        let main = MessageWindow::new();
+        queue::push(5, "late", false); // 대시보드 창이 닫힌 뒤 끝난 작업의 응답
+        assert_eq!(settle(&main), LRESULT(0));
+        assert_eq!(queue::queued(), 0, "주 창이 대기열을 정리한다");
+    }
+
+    #[test]
+    fn while_the_app_state_is_borrowed_the_settle_message_is_posted_again() {
+        let _g = queue::lock();
+        queue::clear();
+        let main = MessageWindow::new();
+        queue::push(5, "late", false);
+        APP.with(|c| {
+            let _held = c.borrow_mut(); // 다른 처리기가 앱 상태를 쥔 중
+            assert_eq!(settle(&main), LRESULT(0));
+        });
+        assert!(main.take_posted(WM_APP_DASH_JOBS), "빌림 중에는 다시 게시한다");
+        assert_eq!(queue::queued(), 1, "빌림 중에는 꺼내지 않는다");
+        settle(&main);
+        assert_eq!(queue::queued(), 0);
     }
 }

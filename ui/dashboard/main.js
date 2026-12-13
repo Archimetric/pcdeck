@@ -108,6 +108,10 @@
     setInterval(() => {
       if (!document.hidden) panels[current]();
     }, REFRESH_MS);
+    // 창을 최소화하면 본체가 웹뷰를 숨긴다(document.hidden — 그동안 위 갱신이 멈춘다). 다시 보이면 5초를 기다리지 않고 지금 탭을 한 번 읽는다
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) panels[current]();
+    });
   }
 
   global.PC.main = { show: show };

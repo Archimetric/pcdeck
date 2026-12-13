@@ -41,7 +41,7 @@ pcdeck uses undoable methods by default (the quarantine folder, saving the previ
 
 Also note:
 
-- **Windows settings changed by pcdeck stay as they are after you uninstall pcdeck.** To undo them, press [Settings & history > Change history > Undo all] before uninstalling.
+- **Windows settings changed by pcdeck stay as they are after you uninstall pcdeck.** To undo them, press [Windows settings > Change history > Undo all] before uninstalling.
 - Windows Update or other programs can change the same settings again. When pcdeck detects this it shows "Reverted by Windows", but it cannot prevent it.
 
 ## 4. Create a restore point yourself before making changes

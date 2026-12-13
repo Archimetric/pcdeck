@@ -27,6 +27,7 @@ mod tiles;
 pub mod trend;
 
 use crate::app::{self, Action, GlitchSource, UiError, WM_APP_CLOSE_PANEL};
+use crate::gdi_draw::{self, MemDc};
 use crate::gfx;
 use crate::links::DashboardTab;
 use crate::theme::{self, Color};
@@ -37,10 +38,8 @@ use scene::{PanelFonts, Scene};
 use std::time::Instant;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FillRect, HBITMAP, HBRUSH, HDC, HGDIOBJ,
-    InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
-    SetTextColor, SetWindowRgn, TRANSPARENT,
+    BeginPaint, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT,
+    RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow, SetBkColor, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW,
@@ -111,6 +110,8 @@ pub struct PanelState {
     /// 지금 걸어 둔 1초·이퀄라이저 타이머
     live_tick: bool,
     live_eq: bool,
+    /// 뒤 버퍼(32비트 DIB) — 처음 그릴 때 만들어 덱이 열린 동안 다시 쓴다(크기가 바뀌면 새로). 상태와 함께 지워진다.
+    back: Option<MemDc>,
 }
 
 impl PanelState {
@@ -144,6 +145,7 @@ impl PanelState {
             cpu_read: None,
             live_tick: false,
             live_eq: false,
+            back: None,
         }
     }
 
@@ -223,6 +225,7 @@ fn log_layout(l: &PanelLayout) {
 impl Drop for PanelState {
     fn drop(&mut self) {
         // 창은 이미 파괴됐다(`close_panel`) — 타이머도 창과 함께 사라졌다. GDI+ 객체는 그리는 동안만 살아 있으므로 남은 것이 없다.
+        // 뒤 버퍼(`back`)는 이 뒤에 필드가 지워질 때 `MemDc` 가 비트맵·메모리 DC 를 지운다.
         app::log(&format!(
             "panel-paint-stats {} anim_done={} gdiplus_shutdown={}",
             self.stats.summary(),
@@ -430,7 +433,7 @@ pub fn create(hinst: HINSTANCE, rect: &RECT, l: &PanelLayout) -> Result<HWND, Ui
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | layered,
             PANEL_CLASS,
             PCWSTR(title.as_ptr()),
-            // 자식(메모 입력 칸 EDIT)을 덮어 그리지 않게 — 덱 그리기는 창 전체를 한 번에 옮긴다(BitBlt)
+            // 자식(메모 입력 칸 EDIT)을 덮어 그리지 않게 — 덱 그리기는 갱신 영역을 뒤 버퍼에서 한 번에 옮긴다(BitBlt)
             WS_POPUP | WS_CLIPCHILDREN,
             rect.left,
             rect.top,
@@ -478,43 +481,19 @@ pub fn show(hwnd: HWND) {
     sync_live(hwnd);
 }
 
-/// 뒤 버퍼 비트맵: 32비트 DIB 섹션(위에서 아래로) — GDI+ 가 메모리에 바로 그린다(R7-S0 실측: 장치 호환 비트맵보다 타일
-/// 그리기가 빠름, `docs/r7/S0-RESULT.md`). 못 만들면 예전처럼 장치 호환 비트맵.
-fn back_buffer(hdc: HDC, w: i32, h: i32) -> HBITMAP {
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits = std::ptr::null_mut();
-    match unsafe { CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) } {
-        Ok(b) if !b.is_invalid() => b,
-        _ => unsafe { CreateCompatibleBitmap(hdc, w, h) },
-    }
-}
-
 fn intersects(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// 덱을 메모리 DC 에 그린 뒤 한 번에 옮긴다. `dirty` 와 겹치는 타일만 장면에 넣는다(옮기기는 갱신 영역만큼만 화면에 닿는다).
+/// 덱을 뒤 버퍼(`buf` — 덱이 열린 동안 한 장을 다시 쓴다, `PanelState::back`)에 그린 뒤 갱신 영역만 옮긴다.
+/// `dirty` 와 겹치는 타일만 장면에 넣는다. 뒤 버퍼는 `dirty` 만 바탕으로 덮는다 — 그 밖에는 지난 그림이 남지만 화면으로
+/// 옮기는 것은 `dirty` 뿐이라(창의 갱신 영역도 그 안) 보이는 픽셀은 매번 새 버퍼에 그리던 때와 같다.
 /// 반환: 장면 그리기에 든 µs.
-fn draw(hdc: HDC, p: &PanelState, dirty: &RECT) -> u128 {
+fn draw(hdc: HDC, buf: &MemDc, p: &PanelState, dirty: &RECT) -> u128 {
     let l = &p.layout;
+    let mem = buf.dc;
+    gdi_draw::fill_rect(mem, dirty, theme::get(Color::Bg));
     unsafe {
-        let mem = CreateCompatibleDC(Some(hdc));
-        let bmp = back_buffer(hdc, l.w, l.h);
-        let old = SelectObject(mem, HGDIOBJ(bmp.0));
-        let bg = CreateSolidBrush(theme::c(theme::get(Color::Bg)));
-        FillRect(mem, &RECT { left: 0, top: 0, right: l.w, bottom: l.h }, bg);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
         SetBkMode(mem, TRANSPARENT);
 
         // 움직임 진행도는 열린 뒤 지난 시간으로만 정한다 — 내용 갱신이 움직임을 다시 시작하지 않는다
@@ -556,10 +535,7 @@ fn draw(hdc: HDC, p: &PanelState, dirty: &RECT) -> u128 {
             win::stroke_round(mem, RECT { left: 0, top: 0, right: l.w - 1, bottom: l.h - 1 }, l.radius * 2, p.dpi, e);
         }
 
-        let _ = BitBlt(hdc, 0, 0, l.w, l.h, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
-        let _ = DeleteDC(mem);
+        buf.blit(hdc, dirty);
         scene_us
     }
 }
@@ -661,7 +637,9 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                     let r = ps.rcPaint;
                     let partial = r.left > 0 || r.top > 0 || r.right < p.layout.w || r.bottom < p.layout.h;
                     let t0 = Instant::now();
-                    let scene_us = draw(hdc, p, &r);
+                    let mut back = p.back.take();
+                    let scene_us = draw(hdc, gdi_draw::ensure_dib(&mut back, hdc, p.layout.w, p.layout.h), p, &r);
+                    p.back = back;
                     let us = t0.elapsed().as_micros();
                     let st = &mut p.stats;
                     if st.first_paint_us.is_none() {

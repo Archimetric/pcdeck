@@ -4,6 +4,8 @@
 //! 합성 기록(시험 임시 폴더 — 끝나면 정리)으로 따로 확인한다(빈 목록으로 "통과" 만 보이는 시험이 되지 않게).
 
 mod common;
+#[path = "common/design_docs.rs"]
+mod design_docs;
 
 use pcdeck_core::json::{self, Value};
 use pcdeck_core::tools::apps::model::{valid_family, valid_product_id};
@@ -91,6 +93,11 @@ fn check(dir: &Path, list: &[Verified]) -> Vec<String> {
 
 #[test]
 fn every_verified_app_has_a_well_formed_reinstall_record() {
+    // 증거 폴더(`docs/r12/evidence`)도 내부 문서다 — 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 건너뛴다. 개발 트리에서는
+    // README 가 읽혀야 하고(못 읽으면 패닉), 아래 대조는 그대로 돈다(`common/design_docs.rs`).
+    if design_docs::read("docs/r12/evidence/README.md").is_none() {
+        return;
+    }
     let dir = evidence_dir();
     assert!(dir.join("README.md").is_file(), "증거 파일 형식 설명이 있어야 한다");
     let problems = check(&dir, VERIFIED_REINSTALL);

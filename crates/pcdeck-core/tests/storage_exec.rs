@@ -232,6 +232,44 @@ fn quarantine_item_via_exec_and_same_drive_notice() {
     let _ = rows(&env.db, scan);
 }
 
+/// 지적 29: 실행 중 취소 — 항목 사이에서 멈춘다. 남은 항목은 손대지 않고 `skipped` 로 결과 칸을 채운다(재시작 복구 대상 아님).
+#[test]
+fn cancel_between_items_skips_the_rest() {
+    use pcdeck_core::storage::exec::ExecDeps;
+    use pcdeck_core::storage::fault::{FaultHook, FaultPoint};
+    use pcdeck_core::storage::scan::CancelToken;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let env = temp_fixture("exec-cancel");
+    let ctx = env.ctx();
+    let scan = scan_rules(&env, &ctx);
+    let t = env.temp().to_path_buf();
+    let paths = [t.join("old-dir"), t.join("old.tmp")];
+    let ids = [item_id(&env, scan, &paths[0]), item_id(&env, scan, &paths[1])];
+    let mut book = preview::new_book();
+    let pv = preview_items(&env, None, &mut book, scan, &ids);
+    let cancel = CancelToken::new();
+    let signal = cancel.clone();
+    let seen = AtomicUsize::new(0);
+    // 두 번째 항목 직전에 사용자가 [취소]를 누른다.
+    let hook: FaultHook = Box::new(move |p| {
+        if matches!(p, FaultPoint::BeforeItemAction(_)) && seen.fetch_add(1, Ordering::SeqCst) == 1 {
+            signal.cancel();
+        }
+        false
+    });
+    let d = ExecDeps { cancel: Some(&cancel), ..deps(Some(&hook), false) };
+    let out = run(&env, &ctx, None, &mut book, &pv.token, &d);
+    assert_eq!((out.ok_count, out.skipped_count), (1, 1), "{out:#?}");
+    let skipped = out.items.iter().find(|o| o.result == ItemResult::Skipped).unwrap().item_id;
+    let kept = if skipped == ids[0] { &paths[0] } else { &paths[1] };
+    let gone = if skipped == ids[0] { &paths[1] } else { &paths[0] };
+    assert!(exists(kept), "취소 뒤 항목은 손대지 않는다");
+    assert!(!exists(gone), "취소 전 항목은 끝까지 처리");
+    assert_eq!(item_result(&env, skipped).0.as_deref(), Some("skipped"));
+    assert_eq!(count(&env, "SELECT COUNT(*) FROM cleanup_items WHERE executed_action IS NOT NULL AND result IS NULL"), 0, "복구 대상 없음");
+    assert_eq!(count(&env, "SELECT COUNT(*) FROM event_log WHERE kind = 'cleanup_event'"), 1, "요약은 그대로 남긴다");
+}
+
 /// C-1 실제 읽기 모드에서는 실행이 OS 호출·기록 전에 거부된다.
 #[test]
 fn real_readonly_roots_refuse_execute_before_recording() {

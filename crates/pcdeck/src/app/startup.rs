@@ -23,15 +23,15 @@ use crate::panel;
 use crate::tray::Tray;
 use crate::{instance, win};
 use pcdeck_core::alerts::AlertEngine;
-use pcdeck_core::claude::receiver::{self as hook_receiver, DbSink, Receiver, ReceiverConfig, StartError};
+use pcdeck_core::claude::receiver::{self as hook_receiver, DbSink, Receiver, ReceiverConfig, SinkFailures, StartError};
 use pcdeck_core::db::Database;
 use pcdeck_core::event_log::{Actor, EventKind, EventRecord, Level};
 use pcdeck_core::home::{DataHome, RunMode};
 use pcdeck_core::model::{CapabilityStatus, ProbeResult};
 use pcdeck_core::safemode::StartOutcome;
 use pcdeck_core::settings::{Settings, store};
-use std::sync::Mutex;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::HINSTANCE;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -44,7 +44,8 @@ use windows::core::{PCWSTR, w};
 /// **R4-T4a: `claude_ui::init` 이 켜짐이라고 할 때만** — 안전 모드 아님 AND `claude_chip_enabled` AND Claude 홈 있음, F-04.1),
 /// 멈춤 = [`stop_claude_receiver`](`shutdown::after_loop` — 메시지 루프가 끝난 뒤). 상태 변화 알림(칩 다시 그리기·3초 강조)은
 /// `DbSink::new` 의 두 번째 인자 = `claude_ui::applied_hook`.
-static CLAUDE_RECEIVER: Mutex<Option<Receiver>> = Mutex::new(None);
+/// 수신기와 그 Sink 의 쓰기 실패 횟수(정지 기록에 함께 남긴다 — R-045 지적 31).
+static CLAUDE_RECEIVER: Mutex<Option<(Receiver, Arc<SinkFailures>)>> = Mutex::new(None);
 
 fn start_claude_receiver(home: &DataHome) {
     let db = match Database::open(home, pcdeck_core::APP_VERSION, pcdeck_core::now_ms()) {
@@ -55,11 +56,15 @@ fn start_claude_receiver(home: &DataHome) {
         }
     };
     let cfg = ReceiverConfig::new(hook_receiver::run_dir(home.root()));
-    match Receiver::start(cfg, Box::new(DbSink::new(db, Some(crate::claude_ui::applied_hook())))) {
+    // 종류마다 첫 쓰기 실패 한 번 — 종류 이름과 SQLite 코드만(값·본문·경로 없음). 운영 기록은 Sink 가 internal_error 로 남긴다.
+    let sink = DbSink::new(db, Some(crate::claude_ui::applied_hook()))
+        .with_error_log(Box::new(|kind, code| log(&format!("claude-receiver sink-error kind={kind} code={code:?}"))));
+    let failures = sink.failures();
+    match Receiver::start(cfg, Box::new(sink)) {
         Ok(r) => {
             let rep = r.report();
             log(&format!("claude-receiver started token_created={} names_taken={}", rep.token_created, rep.names_taken));
-            *CLAUDE_RECEIVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+            *CLAUDE_RECEIVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((r, failures));
             crate::claude_ui::set_receiving(true);
         }
         Err(e) => {
@@ -85,11 +90,18 @@ fn start_claude_receiver(home: &DataHome) {
 pub(super) fn stop_claude_receiver() {
     let r = CLAUDE_RECEIVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     crate::claude_ui::set_receiving(false);
-    if let Some(r) = r {
+    if let Some((r, failures)) = r {
         match r.stop() {
             Some(s) => log(&format!(
-                "claude-receiver stopped accepted={} rejected={} timed_out={} dead={} revived={} wait_failed={}",
-                s.accepted, s.rejected, s.timed_out, s.dead_instances, s.revived, s.wait_failed
+                "claude-receiver stopped accepted={} rejected={} timed_out={} dead={} revived={} wait_failed={} ingest_failed={} reject_write_failed={}",
+                s.accepted,
+                s.rejected,
+                s.timed_out,
+                s.dead_instances,
+                s.revived,
+                s.wait_failed,
+                failures.ingest(),
+                failures.reject_write()
             )),
             None => log("claude-receiver stopped (no thread result)"),
         }

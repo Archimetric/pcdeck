@@ -102,7 +102,7 @@ pub const ENTRIES: &[Text] = &[
     t("request.revertible_only_bool", "revertible_only 는 true/false 여야 합니다", "revertible_only must be true or false"),
     t("request.change_id_required", "change_id 가 필요합니다", "change_id is required"),
     t("request.lang_values", "lang 은 ko 또는 en 입니다", "lang must be ko or en"),
-    t("request.doc_values", "doc 은 disclaimer·privacy·terms·notices 중 하나여야 합니다", "doc must be one of disclaimer, privacy, terms, notices"),
+    t("request.doc_values", "doc 은 disclaimer·privacy·terms·notices·license 중 하나여야 합니다", "doc must be one of disclaimer, privacy, terms, notices, license"),
     t("request.int_min1", "{key} 는 1 이상 정수여야 합니다", "{key} must be an integer of 1 or more"),
     t("request.string", "{key} 는 문자열이어야 합니다", "{key} must be a string"),
     t("request.bool", "{key} 는 true/false 여야 합니다", "{key} must be true or false"),

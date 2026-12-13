@@ -1,7 +1,7 @@
 //! `pcdeck-setup.exe` — pcdeck 자체 설치기 (원장 R-008 R6 조각 S5, 계약 = `docs/r6/SPEC-R6.md` §1·§2).
 //!
 //! 사용자 단위 설치(관리자 권한 0): `%LOCALAPPDATA%\Programs\pcdeck\` 에 `pcdeck.exe`·`pcdeck-hook.exe`·`pcdeck-setup.exe`·
-//! `install-manifest.json` 과 면책·개인정보·이용 조건 문서 셋(`DISCLAIMER.txt`·`PRIVACY.txt`·`TERMS.txt`, R13 T-B5)만 둔다.
+//! `install-manifest.json` 과 면책·개인정보·이용 조건 문서 셋(`DISCLAIMER.txt`·`PRIVACY.txt`·`TERMS.txt`, R13 T-B5)·라이선스 원문(`LICENSE.txt`, R-044)만 둔다.
 //! HKCU 제거 항목·시작 메뉴 바로 가기·(선택) 자동 시작 값. 데이터 폴더는 읽지도 쓰지도 않는다.
 //! 화면 언어 = Windows 표시 언어(`lang.rs`), 색 = 앱의 테마 표(`theme.rs`), 문구 = 두 언어 표(`text.rs`).
 //!
@@ -44,6 +44,12 @@ mod version;
 #[cfg(test)]
 #[path = "../../pcdeck-core/tests/common/test_dir.rs"]
 mod test_dir;
+
+/// 내부 설계 문서 읽기 도우미(R-044 ⓒ) — 코어 시험 도우미 한 파일을 같이 쓴다. 공개 소스 트리(내부 설계 문서 폴더 없음)에서는
+/// 문서 대조 시험이 건너뛴다(시험 빌드에만 있다).
+#[cfg(test)]
+#[path = "../../pcdeck-core/tests/common/design_docs.rs"]
+mod design_docs;
 
 use args::Command;
 use std::ffi::OsString;
@@ -151,6 +157,14 @@ fn real_main() -> (i32, Option<std::path::PathBuf>, bool) {
     if let Command::Update(v) = parsed.command {
         if v != version {
             log::line(format!("update version_mismatch asked={v}"));
+            // 앱은 이 설치기를 띄운 뒤 스스로 끝났다 — 설치돼 있던 pcdeck 을 다시 띄운다(R-045, 화면 없이 3 그대로). 토큰 검사는 위에서
+            // 통과했다. 다른 설치기가 돌고 있으면(잠금 실패) 그 설치기와 겹치지 않게 띄우지 않는다.
+            match proc::setup_lock(&target.instance_key) {
+                Some(_lock) => {
+                    flow::restart_if_gone(&target);
+                }
+                None => log::line("update version_mismatch restart_skipped busy"),
+            }
             return (3, log_dir, always);
         }
     }

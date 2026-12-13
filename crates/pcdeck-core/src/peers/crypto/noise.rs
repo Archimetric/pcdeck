@@ -638,10 +638,6 @@ impl Transport {
         &self.remote_static
     }
 
-    pub fn send_nonce(&self) -> u64 {
-        self.send.n
-    }
-
     pub fn recv_nonce(&self) -> u64 {
         self.recv.n
     }

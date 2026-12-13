@@ -78,7 +78,8 @@ pub(crate) fn same_as_scan(it: &ItemRecord, m: &ItemMeasure, per_file_age: bool)
     i64::try_from(size).ok() == Some(it.size_bytes) && it.last_modified_at_ms == Some(m.newest_ms)
 }
 
-/// 항목 안(파일이면 그 파일)에 잠긴 파일이 하나라도 있는가. 이름 대리 재분석 지점에는 들어가지 않는다.
+/// 항목 안(파일이면 그 파일)에 잠긴 파일이 하나라도 있는가. 이름 대리 재분석 지점에는 들어가지 않는다. 열어 볼 권한이 없는
+/// 파일(접근 거부 — 삭제 대기 포함)은 기억만 하고 **계속 걷는다**(그 뒤의 잠긴 파일을 놓치지 않게 — K-49 ③).
 pub(crate) fn any_locked(p: &NormPath, is_dir: bool) -> Result<bool, FsError> {
     if !is_dir {
         return Ok(read::probe_delete_lock(p.as_path())? == LockProbe::Locked);
@@ -99,6 +100,7 @@ pub(crate) fn any_locked(p: &NormPath, is_dir: bool) -> Result<bool, FsError> {
                     Visit::Stop
                 }
                 Ok(_) => Visit::Skip,
+                Err(e) if e.is_access_denied() => Visit::Skip,
                 Err(e) => {
                     err = Some(e);
                     Visit::Stop
@@ -111,8 +113,40 @@ pub(crate) fn any_locked(p: &NormPath, is_dir: bool) -> Result<bool, FsError> {
         return Ok(true);
     }
     match err {
-        Some(e) if e.is_access_denied() => Ok(false), // 열어 볼 권한이 없는 파일 — 동작이 access_denied 로 남긴다
         Some(e) => Err(e),
+        // 잠긴 파일 없음 — 열어 볼 권한이 없던 파일은 잠김이 아니다(동작이 access_denied 로 남긴다)
         None => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// 지적 7·22: 접근 거부 파일(삭제 대기 — 다른 열기는 `ERROR_ACCESS_DENIED`) 뒤에 잠긴 파일이 있어도 잠김을 찾는다(K-49 ③
+    /// "하나라도 잠기면 항목 전체 locked"). 시험 트리(`%TEMP%\pcdeck-r3\t3lk-…`) 안.
+    #[test]
+    fn any_locked_keeps_walking_after_access_denied() {
+        let run = crate::test_dir::fresh_path("pcdeck-r3", "t3lk");
+        crate::test_dir::own(&run); // 이 시험 묶음이 끝날 때 정리(R-018)
+        let dir = run.join("item");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        // a.bin: 고전 처분(닫을 때 삭제)을 건 핸들을 쥔다 — 그동안 다른 열기는 삭제 대기로 접근 거부.
+        // 삭제 호출은 D-9 ① 허용 위치(fsops/remove.rs)의 시험 도우미가 한다.
+        let pending = crate::storage::fsops::remove::hold_delete_pending_for_test(&dir.join("a.bin"));
+        let denied = read::probe_delete_lock(&dir.join("a.bin"));
+        assert!(matches!(denied, Err(ref e) if e.is_access_denied()), "전제: 삭제 대기 파일 탐침 = 접근 거부 ({denied:?})");
+        // c.bin: 다른 프로그램처럼 삭제 공유 없이 연다(잠김).
+        let hold = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("c.bin")).unwrap();
+        let p = crate::storage::pathguard::normalize(&dir).unwrap();
+        assert_eq!(any_locked(&p, true), Ok(true), "접근 거부 뒤의 잠긴 파일도 찾는다");
+        drop(hold);
+        // 잠긴 파일이 없으면 접근 거부만으로는 잠김이 아니다(동작이 access_denied 로 남긴다).
+        assert_eq!(any_locked(&p, true), Ok(false));
+        drop(pending);
     }
 }

@@ -334,6 +334,30 @@ class LeakTests(ExportTestCase):
         for text in (out, err):
             self.assertNotIn(self.FAKE.lower(), text.lower())
 
+    def test_file_name_hit_with_content_hit_hides_path_on_every_line(self):
+        # 이름에 값이 든 파일은 내용 지적 줄에도 같은 경로가 찍힌다 - 그 줄도 위치를 가려야 한다.
+        self.make_repo({f"src/{self.FAKE.lower()}.txt": f"host={self.FAKE} here\n", "ok.txt": "clean\n"})
+        rc, out, err = self.run_main(make_values=fake_values([self.FAKE]))
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("누출 2건", out)
+        self.assertIn("(파일 경로·이름 자체)", out)
+        self.assertIn("(경로·이름에 값이 든 파일의 내용)", out)
+        for text in (out, err):
+            self.assertNotIn(self.FAKE.lower(), text.lower())
+
+    def test_trace_line_hides_path_of_file_whose_name_holds_a_value(self):
+        # 이름에 값이 든 파일에 흔적도 있으면, 흔적 줄도 그 경로를 그대로 찍지 않고 가려야 한다.
+        tainted_rel = f"src/{self.FAKE.lower()}.rs"
+        self.make_repo({tainted_rel: f"one\n// {W_NAME}이 정했다\n", "src/ok.rs": f"// {W_NAME}이 정했다\n"})
+        rc, out, err = self.run_main(make_values=fake_values([self.FAKE]))
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("누출 1건, 흔적 2건", out)
+        pname = export_public.TRACE_PATTERNS[5][0]
+        self.assertIn(f"흔적: (경로·이름에 값이 든 파일):2 {pname}", out)
+        self.assertIn(f"흔적: src/ok.rs:1 {pname}", out)  # 값이 없는 파일은 그대로
+        for text in (out, err):
+            self.assertNotIn(self.FAKE.lower(), text.lower())
+
     def test_negative_passes(self):
         self.make_repo({"src/a.txt": "nothing here\n"})
         rc, out, err = self.run_main(make_values=fake_values([self.FAKE, "10.250.9.9"]))

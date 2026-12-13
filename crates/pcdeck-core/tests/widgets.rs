@@ -14,9 +14,12 @@ use rusqlite::Connection;
 
 const T0: i64 = 1_762_400_000_000; // 2025-11-06 근처, 분 경계가 아닌 값이 섞이게 아래에서 더한다
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 /// 03 §4.3 의 `CREATE TABLE <table> (` … `\n);` 원문.
@@ -72,15 +75,17 @@ fn upgrading_v2_db_copies_first_and_adds_widget_tables_verbatim() {
         .unwrap();
     assert_eq!(in_copy, 0);
 
-    let d = doc();
+    let d = doc(); // 공개 소스 트리에서는 None — 03 원문 대조만 건너뛰고 나머지 단언은 그대로 돈다
     for table in ["widget_notes", "widget_timers"] {
         let stored: String = db
             .conn()
             .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))
             .unwrap();
         // SQLite 는 CREATE 문을 적힌 그대로(주석 포함, 끝 `;` 제외) 저장한다
-        let want = doc_create(&d, table);
-        assert_eq!(format!("{stored};"), want, "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+        if let Some(d) = &d {
+            let want = doc_create(d, table);
+            assert_eq!(format!("{stored};"), want, "{table}: DB 에 저장된 CREATE 문이 03 원문과 다름");
+        }
         let idx: i64 = db
             .conn()
             .query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL", [table], |r| r.get(0))
@@ -104,7 +109,8 @@ fn upgrading_v2_db_copies_first_and_adds_widget_tables_verbatim() {
 
 #[test]
 fn timer_state_enum_matches_ddl_check() {
-    let d = doc_create(&doc(), "widget_timers");
+    let Some(d) = doc() else { return };
+    let d = doc_create(&d, "widget_timers");
     let check = d.split("CHECK (state IN (").nth(1).unwrap().split("))").next().unwrap();
     let doc_states: Vec<&str> = check.split(',').map(|s| s.trim().trim_matches('\'')).collect();
     let code: Vec<&str> = TimerState::ALL.iter().map(|s| s.as_str()).collect();
@@ -305,7 +311,7 @@ fn ac51_note_body_stays_out_of_debug_and_non_list_responses() {
 
 #[test]
 fn warning_text_is_03_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = d.lines().find(|l| l.starts_with("- **F-10.2**")).expect("F-10.2 줄");
     assert!(line.contains(&format!("\"{}\"", notes::WARNING_KO)), "F-10.2 원문 문구와 다름");
 }

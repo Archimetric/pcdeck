@@ -342,3 +342,47 @@ fn hook_only_session_expires_after_a_day_and_revives() {
     assert!(!ingest::tick(db.conn_mut(), t0 + 2 * day + 1 + day, &rules).unwrap().iter().any(|a| a.to == S::Working));
     assert_eq!(status_of(&db, "lone"), S::Ended);
 }
+
+/// 지적 11: 수신기(훅)와 폴러(세션 파일·틱)는 각자의 연결로 같은 표를 쓴다. 읽고 나서 쓰는 트랜잭션이 DEFERRED 면
+/// 그 사이 다른 연결이 커밋했을 때 SQLITE_BUSY(_SNAPSHOT)가 바로 나서(대기 시간이 적용되지 않음) 신호를 잃는다.
+/// 두 스레드가 동시에 반복해 써도 오류 0·잃은 신호 0 이어야 한다.
+#[test]
+fn two_connections_writing_at_once_lose_no_signal() {
+    const N: i64 = 300;
+    let home = common::test_home("ingest2conn");
+    let mut hook_db = pcdeck_core::db::Database::open(&home, "0.1.0-test", 1_000).unwrap();
+    let mut poll_db = pcdeck_core::db::Database::open(&home, "0.1.0-test", 1_000).unwrap();
+    let rules = TickRules::default();
+    let (hook_errs, poll_errs) = std::thread::scope(|s| {
+        let h = s.spawn(|| {
+            let mut errs = Vec::new();
+            for i in 0..N {
+                let ev = if i % 2 == 0 { HookEvent::PreToolUse } else { HookEvent::Stop };
+                if let Err(e) = ingest::ingest_hook(hook_db.conn_mut(), &hook("hk", ev, 10_000 + i), 10_000 + i) {
+                    errs.push(format!("{e:?}"));
+                }
+            }
+            errs
+        });
+        let p = s.spawn(|| {
+            let mut errs = Vec::new();
+            for i in 0..N {
+                let (raw, st) = if i % 2 == 0 { ("busy", S::Working) } else { ("idle", S::Idle) };
+                if let Err(e) = ingest::ingest_file_signals(poll_db.conn_mut(), &[file_status("fs", 4242, raw, st, 10_000 + i)], 10_000 + i) {
+                    errs.push(format!("file {e:?}"));
+                }
+                if let Err(e) = ingest::tick(poll_db.conn_mut(), 10_000 + i, &rules) {
+                    errs.push(format!("tick {e:?}"));
+                }
+            }
+            errs
+        });
+        (h.join().unwrap(), p.join().unwrap())
+    });
+    assert!(hook_errs.is_empty(), "훅 신호 손실 {}건: {:?}", hook_errs.len(), hook_errs.first());
+    assert!(poll_errs.is_empty(), "폴러 쓰기 실패 {}건: {:?}", poll_errs.len(), poll_errs.first());
+    let count = |source: &str| -> i64 {
+        hook_db.conn().query_row("SELECT COUNT(*) FROM claude_events WHERE source = ?1", [source], |r| r.get(0)).unwrap()
+    };
+    assert_eq!((count("hook"), count("session_file")), (N, N), "보낸 신호 수 = 남은 행 수");
+}

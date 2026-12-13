@@ -157,6 +157,11 @@ rusqlite = { workspace = true }
 #    (claude::receiver::sec::current_user 재사용), Win32_System_Com = CoCreateInstance·MTA(media::gsmtc::ComMta 재사용), Win32_System_Variant =
 #    VARIANT, Win32_Foundation = LocalFree·VARIANT_BOOL, Win32_System_Environment = ExpandEnvironmentStringsW(시작 프로그램 뒷단 재사용),
 #    Win32_Security_Cryptography = SHA-256(storage::fsops::hash — 보관 파일 이름))
+#
+# R-045 캘린더 시간대 바뀜 감지가 더한 feature (calendar/tz.rs 한 곳이 쓰는 API 와 1:1, 외부 크레이트 추가 없음 — 같은 windows 크레이트
+# (=0.62.2)의 기능 표시만, 앱 크레이트가 이미 켠 기능이라 Cargo.lock·빌드 변화 없음):
+#   Win32_System_Time                 GetDynamicTimeZoneInformation(읽기만) — icu.dll 에 ucal_getHostTimeZone 이 없을 때 지금 시간대 키 이름을
+#                                     얻는다(learn.microsoft.com nf-timezoneapi-getdynamictimezoneinformation 대조 2026-12-11)
 windows = { workspace = true, features = [
   "ApplicationModel",
   "Foundation",
@@ -196,6 +201,7 @@ windows = { workspace = true, features = [
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_System_Time",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",

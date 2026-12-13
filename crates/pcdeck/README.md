@@ -163,7 +163,7 @@ R1-T3·T4·T5 + R2-T3(a·b·c) + R2c + R2b(위젯 타이머·메모) 결과물. 
 | `modes_ui/model.rs` | `Busy::Optimizing`, 일괄 최적화 ② 실행 이름("일괄 최적화 ②") |
 | `panel/model.rs`·`panel/mod.rs` | [일괄 최적화] 버튼(제목 줄 오른쪽) |
 | `notify/model.rs`·`notify/mod.rs`·`notify/flow.rs` | 압박 알림 [일괄 최적화 열기] (`ACT_OPTIMIZE` → `Action::OpenOptimize`) |
-| `links.rs` | `DashboardTab::Optimize` = `#optimize`(대시보드 탭은 T3b), `ModeStatus::busy` 에 `"optimizing"` |
+| `links.rs` | `DashboardTab::Optimize` = `#optimize`(대시보드 탭은 T3b) |
 
 ## 위젯 — 타이머·메모 (R2b — F-10.1·F-10.2, AC-50·51, core `widgets`)
 

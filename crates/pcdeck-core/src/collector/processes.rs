@@ -227,11 +227,6 @@ impl ProcessCollector {
     }
 }
 
-/// 상태 없이 지금 한 번 (패널이 열렸을 때 최신 표를 보여 주는 용도). CPU 칸은 `None`.
-pub fn snapshot_now() -> Result<ProcessSnapshot, OsError> {
-    ProcessCollector::new().snapshot(crate::now_ms())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

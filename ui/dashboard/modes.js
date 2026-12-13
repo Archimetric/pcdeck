@@ -145,11 +145,13 @@
     const run = openRunFor(p.id);
     const locked = run !== null;
     const why = t('locked_why');
+    // data-focus-key = 다시 그린 뒤 초점을 돌려줄 같은 단추를 찾는 열쇠(모드 번호 + 단추 종류)
+    const key = (kind) => ({ focusKey: kind + ':' + p.id });
     const actions = h('div', { class: 'mode-actions' },
-      h('button', { type: 'button', class: 'edit-btn', text: t('btn_edit'), disabled: locked, title: locked ? why : null, on: { click: () => edit(p) } }),
-      h('button', { type: 'button', class: 'preview-btn', text: t('btn_preview'), disabled: !p.enabled || p.items.length === 0,
+      h('button', { type: 'button', class: 'edit-btn', data: key('edit'), text: t('btn_edit'), disabled: locked, title: locked ? why : null, on: { click: () => edit(p) } }),
+      h('button', { type: 'button', class: 'preview-btn', data: key('preview'), text: t('btn_preview'), disabled: !p.enabled || p.items.length === 0,
         title: p.items.length === 0 ? t('no_programs_title') : null, on: { click: () => doPreview(p) } }),
-      h('button', { type: 'button', class: 'delete-btn', text: t('btn_delete'), disabled: locked, title: locked ? why : null }));
+      h('button', { type: 'button', class: 'delete-btn', data: key('delete'), text: t('btn_delete'), disabled: locked, title: locked ? why : null }));
     actions.lastChild.addEventListener('click', () => confirmDelete(p, actions));
     return h('li', { class: 'mode-row', data: { preset: p.id, kind: p.kind } },
       h('div', { class: 'mode-main' }, h('strong', { class: 'mode-name', text: p.name }), h('span', { class: 'tag', text: label }),
@@ -178,7 +180,19 @@
       }
     });
     state.presets.filter((p) => !shown.has(p.id) && p.kind !== 'optimize').forEach((p) => rows.push(presetRow(p, t('tag_mine'))));
-    PC.dom.fill($('modes-list'), rows);
+    // 다시 짓기 전 초점이 목록 단추에 있었으면 다시 지은 뒤 같은 단추(같은 열쇠)로 돌려준다
+    const list = $('modes-list');
+    const act = document.activeElement;
+    const focusKey = act && act.dataset ? act.dataset.focusKey || '' : '';
+    PC.dom.fill(list, rows);
+    if (focusKey && !act.isConnected) {
+      const again = Array.prototype.find.call(list.querySelectorAll('button'), (b) => b.dataset.focusKey === focusKey);
+      if (again && typeof again.focus === 'function') again.focus();
+    }
+    renderStatus();
+  }
+
+  function renderStatus() {
     if (failure) setStatus(failure, 'failed');
     else if (!acting) setStatus(notice, 'applied');
   }
@@ -203,8 +217,16 @@
     state.runs = runs.status === 'fulfilled' ? runs.value.runs : [];
     state.recovery = runs.status === 'fulfilled' ? runs.value.recovery : [];
     state.busyRun = runs.status === 'fulfilled' ? runs.value.busy_run : null;
-    renderList();
-    renderTables();
+    // 주기 갱신에서 받은 값·표시 상태가 지난번과 같으면 목록·표를 다시 짓지 않는다 — 단추가 바뀌면 누르는 중(누름과 뗌 사이)의
+    // 클릭이 사라지고 키보드 초점이 튄다. 상태 줄(안내 한 줄을 다음 갱신에서 지우는 것)은 그대로 한다
+    const sig = JSON.stringify([state.presets, state.runs, state.recovery, state.busyRun, I.isPresentation(), acting, PC.t.lang()]);
+    if (force === true || sig !== state.sig || confirming) {
+      state.sig = sig;
+      renderList();
+      renderTables();
+    } else {
+      renderStatus();
+    }
     $('modes-busy').hidden = state.busyRun === null;
     if (state.busyRun !== null) $('modes-busy').textContent = t('busy');
     PC.modesProtect.refresh();

@@ -15,11 +15,8 @@
 
 use super::url::{self, Address, SecretText};
 use crate::claude::receiver::runfiles::{self, FileError};
-use crate::claude::receiver::sec::{wipe, win32_of};
 use crate::home::{DataHome, HomeError};
 use std::path::PathBuf;
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
-use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
 /// 데이터 폴더 아래 열쇠 폴더(기기 열쇠와 같은 곳).
 pub const KEYS_DIR: &str = crate::peers::keys::KEYS_DIR;
@@ -151,46 +148,12 @@ impl AddressFile {
 }
 
 fn protect(plain: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let len = u32::try_from(plain.len()).map_err(|_| StoreError::Protect(0))?;
-    let input = CRYPT_INTEGER_BLOB { cbData: len, pbData: plain.as_ptr().cast_mut() };
-    let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 입력·엔트로피는 함수 동안 살아 있는 읽기 전용 버퍼(함수가 쓰지 않는다), 설명·예약·프롬프트 없음, out 은 출력 자리
-    // (LocalFree 로 푼다). 플래그 = UI 금지만(현재 사용자 범위).
-    unsafe { CryptProtectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-        .map_err(|e| StoreError::Protect(win32_of(&e)))?;
-    // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼.
-    let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    // SAFETY: CryptProtectData 가 준 버퍼를 한 번 푼다.
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-    }
-    Ok(blob)
+    crate::dpapi::protect(plain, ENTROPY).map_err(StoreError::Protect)
 }
 
 /// 푼 평문(UTF-8 이 아니면 실패). 실패 = Win32 오류 번호(0 = 형식).
 fn unprotect(blob: &[u8]) -> Result<SecretText, u32> {
-    let len = u32::try_from(blob.len()).map_err(|_| 0u32)?;
-    let input = CRYPT_INTEGER_BLOB { cbData: len, pbData: blob.as_ptr().cast_mut() };
-    let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 위와 같음. 설명 문자열은 받지 않는다(None).
-    unsafe { CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-        .map_err(|e| win32_of(&e))?;
-    // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼 — 복사한 뒤 지우고 푼다.
-    let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
-    let copy = plain.to_vec();
-    wipe(plain);
-    // SAFETY: CryptUnprotectData 가 준 버퍼를 한 번 푼다.
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-    }
-    match String::from_utf8(copy) {
-        Ok(s) => Ok(SecretText::new(s)),
-        Err(e) => {
-            let mut bytes = e.into_bytes();
-            wipe(&mut bytes);
-            Err(0)
-        }
-    }
+    // UTF-8 확인은 DPAPI 버퍼 위에서 한다 — 맞을 때만 한 번 복사하고(SecretText 가 버릴 때 지운다), 틀리면 사본이 없다.
+    crate::dpapi::unprotect_with(blob, ENTROPY, |plain| std::str::from_utf8(plain).ok().map(|s| SecretText::new(s.to_owned())))?
+        .ok_or(0)
 }

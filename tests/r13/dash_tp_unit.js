@@ -116,10 +116,10 @@ async function main() {
 
   // 0) 정적: 칸·단추 id, 키 12개, 한글 글자 0(주석 제외), innerHTML 0, 스크립트 순서, 에셋 등록, 대화상자 CSS(덮개 없음)
   check('index.html: 점검 칸의 체크 상자·상태 줄(data-key=' + KEY + ')', /id="in-settings_drift_watch"/.test(html) && /id="st-settings_drift_watch"/.test(html) && html.includes('data-key="' + KEY + '"'));
-  check('index.html: 문서 칸의 단추 4개', ['disclaimer', 'privacy', 'terms', 'notices'].every((d) => html.includes('id="doc-' + d + '"')));
+  check('index.html: 문서 칸의 단추 5개(R-044 라이선스 포함)', ['disclaimer', 'privacy', 'terms', 'notices', 'license'].every((d) => html.includes('id="doc-' + d + '" data-doc="' + d + '"')));
   const dataT = Array.from(html.matchAll(/data-t="(dash\.settings\.(?:drift|docs)_[a-z_]+)"/g)).map((m) => m[1]);
-  check('새 칸의 문구 키가 모두 표에 있다(한·영)', dataT.length >= 9 && dataT.every((k) => T(k, 'ko') && T(k, 'en')), dataT);
-  ['drift_title', 'drift_label', 'drift_hint', 'docs_title', 'docs_hint', 'docs_disclaimer', 'docs_privacy', 'docs_terms', 'docs_notices', 'docs_failed', 'docs_body_label']
+  check('새 칸의 문구 키가 모두 표에 있다(한·영)', dataT.length >= 10 && dataT.every((k) => T(k, 'ko') && T(k, 'en')), dataT);
+  ['drift_title', 'drift_label', 'drift_hint', 'docs_title', 'docs_hint', 'docs_disclaimer', 'docs_privacy', 'docs_terms', 'docs_notices', 'docs_license', 'docs_failed', 'docs_body_label']
     .forEach((k) => check('표: dash.settings.' + k + ' 한·영 모두 있고 큰따옴표·역슬래시 없음',
       !!T('dash.settings.' + k, 'ko') && !!T('dash.settings.' + k, 'en') && !/["\\]/.test(T('dash.settings.' + k, 'ko') + T('dash.settings.' + k, 'en'))));
   check('점검 설명 문구 = 지시한 글자', T('dash.settings.drift_hint', 'ko') === 'Windows 업데이트 등으로 pcdeck 이 바꾼 내 계정 설정이 원래대로 돌아가면 막대에 알립니다. 자동으로 다시 적용하지 않습니다.'
@@ -181,11 +181,11 @@ async function main() {
   for (let i = 0; i < 8; i += 1) await settle();
   check('끝내 적용되지 않으면 "적용되지 않았습니다" + 진단 열기 단추', text(w, 'st-' + KEY).startsWith('적용되지 않았습니다') && w.$('st-' + KEY).querySelector('button') !== null, text(w, 'st-' + KEY));
 
-  // 2) 문서 칸(한국어): 단추 4개 라벨
+  // 2) 문서 칸(한국어): 단추 5개 라벨
   core = baseCore();
   w = makeWorld(core);
   await w.setLang('ko');
-  const LABEL = { disclaimer: '면책', privacy: '개인정보', terms: '이용 조건', notices: '오픈소스 고지' };
+  const LABEL = { disclaimer: '면책', privacy: '개인정보', terms: '이용 조건', notices: '오픈소스 고지', license: '라이선스 (GPL-3.0)' };
   Object.keys(LABEL).forEach((d) => check('문서 단추(ko): ' + d + ' = ' + LABEL[d], text(w, 'doc-' + d) === LABEL[d], text(w, 'doc-' + d)));
   check('문서 칸 제목·안내 글(ko)', text(w, 'h-docs') === '문서' && w.$('card-docs').querySelector('.hint').textContent === T('dash.settings.docs_hint'));
   check('시작 때 대화상자 요소가 문서에 없다', w.dialogs().length === 0);
@@ -213,7 +213,7 @@ async function main() {
   check('닫으면 초점이 연 단추로 돌아간다', w.doc.activeElement === w.$('doc-privacy'));
   check('닫힌 뒤 PC.docs.isOpen() = false · 몸체에 남은 노드 0', w.PC.docs.isOpen() === false && w.doc.body.children.every((c) => c.localName !== 'dialog'));
 
-  // 5) 다섯 가지 길: 네 문서 모두 · 오픈소스 고지는 언어와 무관한 글 · Esc(cancel) 닫기 · 닫을 때 또 닫아도 무해
+  // 5) 다섯 가지 길: 다섯 문서 모두(라이선스 포함) · 오픈소스 고지는 언어와 무관한 글 · Esc(cancel) 닫기 · 닫을 때 또 닫아도 무해
   for (const d of Object.keys(LABEL)) {
     w.$('doc-' + d).click();
     await settle();
@@ -266,7 +266,7 @@ async function main() {
   core = baseCore();
   w = makeWorld(core, { holdDocs: true });
   await w.setLang('en');
-  const EN = { disclaimer: 'Disclaimer', privacy: 'Privacy', terms: 'Terms of use', notices: 'Open-source notices' };
+  const EN = { disclaimer: 'Disclaimer', privacy: 'Privacy', terms: 'Terms of use', notices: 'Open-source notices', license: 'License (GPL-3.0)' };
   Object.keys(EN).forEach((d) => check('문서 단추(en): ' + d + ' = ' + EN[d], text(w, 'doc-' + d) === EN[d], text(w, 'doc-' + d)));
   w.$('doc-terms').click();
   check('영어 대화상자: 제목 "Terms of use" · 본문 "Loading…"', w.dialogs()[0].querySelector('h2').textContent === 'Terms of use' && w.$('doc-text').textContent === 'Loading…', w.$('doc-text').textContent);

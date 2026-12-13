@@ -59,8 +59,6 @@ TRACE_PATTERNS = (
 )
 COMPILED_TRACES = tuple((name, re.compile(rx, flags), exempt) for name, rx, flags, exempt in TRACE_PATTERNS)
 
-MIN_FREE_GIB = 20  # BUILD-TEST-HYGIENE §4 - 시험 하네스용. 이 도구 자체는 쓰는 양이 작아 검사하지 않는다.
-
 
 class ExportError(Exception):
     """종료 코드 2 에 해당하는 오류."""
@@ -224,7 +222,8 @@ LEAK_LINE = re.compile(r"^발견: (?P<where>.*) <- (?P<tail>값 목록 \d+번째
 
 
 def run_leak_check(out, make_values=None, temp_dir=None):
-    """반환: [(위치 표시, 값 목록 줄 설명)]. 검사하지 못하면 ExportError. 값 파일은 끝에 지운다."""
+    """반환: ([(위치 표시, 값 목록 줄 설명)], 경로·이름에 값이 든 파일의 상대 경로(슬래시) 집합).
+    검사하지 못하면 ExportError. 값 파일은 끝에 지운다."""
     make_values = make_values or make_values_default
     values_file = values_file_path(temp_dir or tempfile.gettempdir())
     try:
@@ -238,18 +237,24 @@ def run_leak_check(out, make_values=None, temp_dir=None):
         values_file.unlink(missing_ok=True)
     if proc.returncode not in (0, 1):
         raise ExportError("누출 검사기 오류 - 검사하지 못했으므로 통과가 아닙니다")
+    hits = [match for match in map(LEAK_LINE.match, proc.stdout.splitlines()) if match]
+    # 경로·이름에 값이 들어 있으면 그 경로를 찍는 것이 곧 값을 찍는 것이다. 검사기는 같은 파일의 내용 지적 줄과
+    # 그 안쪽(zip 구성원) 줄에도 같은 경로를 꼬리표 없이 찍으므로, 그런 파일은 모든 줄에서 위치를 가린다.
+    name_marks = (" [경로]", " [이름]")
+    tainted = {where[: -len(mark)] for where in (match.group("where") for match in hits)
+               for mark in name_marks if where.endswith(mark)}
     found = []
-    for line in proc.stdout.splitlines():
-        match = LEAK_LINE.match(line)
-        if not match:
-            continue
+    for match in hits:
         where = match.group("where")
-        if where.endswith("[경로]") or where.endswith("[이름]"):
-            where = "(파일 경로·이름 자체)"  # 이름에 값이 들어 있으면 이름을 찍는 것이 곧 값을 찍는 것
+        if where.endswith(name_marks):
+            where = "(파일 경로·이름 자체)"
+        elif any(where == base or where.startswith(base + "!") for base in tainted):
+            where = "(경로·이름에 값이 든 파일의 내용)"
         found.append((where, match.group("tail")))
     if proc.returncode == 1 and not found:
         found.append(("(위치를 읽지 못함)", "값 목록 ?번째 줄"))
-    return found
+    # 흔적 줄은 git 이름(슬래시)으로 찍으므로 같은 모양으로 넘긴다. 검사기는 OS 구분자로 찍는다.
+    return found, {base.replace("\\", "/") for base in tainted}
 
 
 # ---------------------------------------------------------------- 진입점
@@ -264,7 +269,7 @@ def main(argv=None, *, make_values=None, temp_dir=None):
     try:
         out = check_out_dir(args.out, repo_root)
         names = export_head(repo_root, out)
-        leaks = run_leak_check(out, make_values, temp_dir)
+        leaks, tainted = run_leak_check(out, make_values, temp_dir)
         traces, skipped = scan_traces(out, names)
     except ExportError as exc:
         print(f"[오류] {exc}", file=sys.stderr)
@@ -273,7 +278,9 @@ def main(argv=None, *, make_values=None, temp_dir=None):
     for where, tail in leaks:
         print(f"누출: {where} <- {tail}")
     for rel, line, pname in traces:
-        print(f"흔적: {rel}:{line} {pname}")
+        # 경로·이름에 값이 든 파일은 흔적 줄에서도 경로를 찍지 않는다(찍으면 값이 그대로 나간다).
+        shown = "(경로·이름에 값이 든 파일)" if rel in tainted else rel
+        print(f"흔적: {shown}:{line} {pname}")
     if skipped:
         print(f"참고: 텍스트가 아니어서 줄 검사를 건너뛴 파일 {skipped}개 (누출 검사는 바이트로 봄)")
     print(f"내보낸 파일 {len(names)}개, 누출 {len(leaks)}건, 흔적 {len(traces)}건")

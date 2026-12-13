@@ -14,6 +14,7 @@
 
 pub mod isolation;
 pub mod migrate;
+pub mod retention;
 pub mod samples;
 pub mod schema;
 

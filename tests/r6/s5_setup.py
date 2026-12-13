@@ -8,11 +8,13 @@
   1. 빌드: `cargo build -j 2 -p pcdeck -p pcdeck-hook`(담을 앱) → `cargo build -j 2 -p pcdeck-setup --features test-root`
      (담을 파일 경로·해시를 환경 변수로). 설치기를 시험 폴더 안 공백이 든 "내려받은" 폴더로 복사.
   2. 인자 거부(창 없음): 모르는 인자·`/uninstall` 과 다른 인자·`/uninstall-continue <폴더>` → 3, 시험 위치 밖 `/test-root` → 3.
-  3. (유휴 ≥ 60초 확인 뒤 — 창이 뜬다) 처음 설치 + [pcdeck 시작] → 파일 넷·목록 해시·제거 항목 값·Run 값·바로 가기, 앱 실행.
-     SP-4: 실행 중 `pcdeck.exe` 이름 바꾸기 실측(바꿨다가 되돌림).
+  버전: 작업 공간 버전 `CUR` = 루트 `Cargo.toml` 의 `[workspace.package] version`(못 읽으면 준비 실패, 종료 코드 2). `HIGHER` = minor + 1(`x.(y+1).0`),
+     `HIGHER2` = minor + 2, `LOWER` = `0.0.9`. 설치기는 빌드된 버전(`CUR`)으로 처음 설치하고, 업데이트 시험은 `/test-version` 으로 설치기 버전을 올려 준다.
+  3. (유휴 ≥ 60초 확인 뒤 — 창이 뜬다) 처음 설치(버전 `CUR`) + [pcdeck 시작] → 설치 폴더 파일 여덟(실행 파일 셋·목록·문서 셋·`LICENSE.txt`)·
+     목록 해시·제거 항목 값·Run 값·바로 가기, 앱 실행. SP-4: 실행 중 `pcdeck.exe` 이름 바꾸기 실측(바꿨다가 되돌림).
   4. 같은 버전 다시 설치(실행 중 앱 → WM_CLOSE 정상 종료 확인) + [pcdeck 시작].
-  5. 높은 버전 `/update 0.2.0`(실행 중 앱 → WM_CLOSE 정상 종료: 앱 기록 `wm-close → quit`·종료 코드 0) → 새 pcdeck 시작 확인.
-  6. 낮은 버전 설치 → 4, `/update` 버전 불일치 → 3, 아무것도 안 바뀜.
+  5. 높은 버전 `/update HIGHER`(`CUR` → `HIGHER`, 실행 중 앱 → WM_CLOSE 정상 종료: 앱 기록 `wm-close → quit`·종료 코드 0) → 새 pcdeck 시작 확인.
+  6. 낮은 버전(`LOWER`) 설치 → 4, `/update` 버전 불일치(`HIGHER2`) → 3, 아무것도 안 바뀜.
   7. 제거 거부 둘: 훅 정리 실패(깨진 Claude 설정) → 2·아무것도 안 지움 / 목록 `name` 에 `..\\x`·절대 경로·ADS → 2·아무것도 안 지움.
   8. 제거(실행 중 앱 닫기 포함): 목록 밖 파일·해시 다른 파일 남음, 데이터 폴더 그대로, 훅 원복(우리 항목만 빠짐), 시험 키의 제거 항목·Run 값 비움, 바로 가기 없음.
   9. 두 번째 왕복: 자동 시작 끔 + Run 값을 남의 경로로 → 제거 뒤에도 그대로.
@@ -35,6 +37,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -62,8 +65,27 @@ CLAUDE = ROOT / "claude"
 LOGS = ROOT / "logs"
 DL = ROOT / "내려받은 파일"
 CANARY = ROOT / "canary dir"
-INSTALL_FILES = {"pcdeck.exe", "pcdeck-hook.exe", "pcdeck-setup.exe", "install-manifest.json", "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"}  # R13 T-B5: 문서 셋 추가
+INSTALL_FILES = {"pcdeck.exe", "pcdeck-hook.exe", "pcdeck-setup.exe", "install-manifest.json", "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt",
+                 "LICENSE.txt"}  # R13 T-B5: 문서 셋 추가 · R-044: 라이선스 원문 추가
 TEST_ARGS = ["/test-root", str(ROOT), "/test-reg", REG]
+# 버전 상수 — main() 이 루트 Cargo.toml 에서 읽어 채운다(workspace_versions). 설치기 버전을 하드코딩하지 않는다.
+CUR = HIGHER = HIGHER2 = None
+LOWER = "0.0.9"
+
+
+def workspace_versions():
+    """루트 `Cargo.toml` 의 `[workspace.package]` 표 안 `version = "x.y.z"` 한 줄 → (CUR, HIGHER, HIGHER2). 못 읽으면 ValueError."""
+    try:
+        text = (REPO / "Cargo.toml").read_text(encoding="utf-8")
+    except OSError as e:
+        raise ValueError(f"루트 Cargo.toml 을 읽지 못함: {e.__class__.__name__}")
+    m = re.search(r'^\[workspace\.package\][^\[]*?^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"\s*$', text, re.M | re.S)
+    if not m:
+        raise ValueError("루트 Cargo.toml 의 [workspace.package] version 줄을 찾지 못함")
+    x, y, z = (int(g) for g in m.groups())
+    if (x, y, z) <= (0, 0, 9):
+        raise ValueError(f"작업 공간 버전 {x}.{y}.{z} 가 낮은 버전 시험값 {LOWER} 이하")
+    return f"{x}.{y}.{z}", f"{x}.{y + 1}.0", f"{x}.{y + 2}.0"
 RESULTS = []
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -460,6 +482,13 @@ def main():
     ap.add_argument("--skip-build", action="store_true", help="pcdeck·pcdeck-hook debug 빌드를 건너뜀(설치기는 늘 빌드)")
     ap.add_argument("--shot", help="설치 확인 화면을 이 PNG 경로에 남김(화면에 시험 경로가 보인다 — 저장소 밖 경로만)")
     a = ap.parse_args()
+    global CUR, HIGHER, HIGHER2
+    try:
+        CUR, HIGHER, HIGHER2 = workspace_versions()
+    except ValueError as e:
+        print(f"준비 실패 — {e}", flush=True)
+        return 2
+    print(f"버전: 현재 {CUR} · 높은 {HIGHER} · 더 높은 {HIGHER2} · 낮은 {LOWER}", flush=True)
     hygiene.require_free_disk(what="R6 S5 설치기 시험")
     kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)  # 자식(카나리 음성 대조)의 적재 오류 대화 상자 끔 — 상속됨
 
@@ -520,7 +549,7 @@ def body(a):
     check("설치기를 공백·한글이 든 시험 폴더로 복사, 앱·훅 바이트를 담음", True)
 
     print("[2] 인자 거부(창 없음)", flush=True)
-    for args, want in [(["/bogus"], 3), (["/uninstall", "/update", "0.1.0"], 3), (["/uninstall-continue", str(ROOT)], 3),
+    for args, want in [(["/bogus"], 3), (["/uninstall", "/update", CUR], 3), (["/uninstall-continue", str(ROOT)], 3),
                        (["/update"], 3), (["/test-root", str(TEMP / "elsewhere"), "/test-reg", REG], 3),
                        (["/test-root", str(ROOT), "/test-reg", r"Software\Microsoft\Windows\CurrentVersion"], 3)]:
         rc = run_setup(setup, args, timeout=30)
@@ -541,10 +570,15 @@ def body(a):
     rc = run_setup(setup, TEST_ARGS + ["/test-auto-start"])
     check("처음 설치 → 종료 코드 0", rc == 0, f"rc={rc}")
     names = set(os.listdir(INSTALL)) if INSTALL.exists() else set()
-    check("설치 폴더 = 파일 일곱만(실행 파일 셋·목록·문서 셋)", names == INSTALL_FILES, sorted(names))
+    check("설치 폴더 = 파일 여덟만(실행 파일 셋·목록·문서 셋·LICENSE.txt)", names == INSTALL_FILES, sorted(names))
     m = manifest()
-    check("목록: format 1·version 0.1.0·파일 여섯(실행 파일 셋·문서 셋)·pending_old 0", m["format"] == 1 and m["version"] == "0.1.0"
-          and sorted(f["name"] for f in m["files"]) == ["DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", "pcdeck-hook.exe", "pcdeck-setup.exe", "pcdeck.exe"] and m["pending_old"] == [], m)
+    check(f"목록: format 1·version {CUR}·파일 일곱(실행 파일 셋·문서 셋·LICENSE.txt)·pending_old 0", m["format"] == 1 and m["version"] == CUR
+          and sorted(f["name"] for f in m["files"]) == ["DISCLAIMER.txt", "LICENSE.txt", "PRIVACY.txt", "TERMS.txt", "pcdeck-hook.exe", "pcdeck-setup.exe", "pcdeck.exe"]
+          and m["pending_old"] == [], m)
+    lic_path = INSTALL / "LICENSE.txt"
+    lic = lic_path.read_bytes() if lic_path.is_file() else b""  # 없으면 빈 바이트 — 아래 check 가 실패를 기록하고 하네스는 계속 돈다
+    check("LICENSE.txt = BOM 으로 시작·GPL-3.0 원문(GNU GENERAL PUBLIC LICENSE · Version 3)·홑 LF 0",
+          lic.startswith(b"\xef\xbb\xbf") and b"GNU GENERAL PUBLIC LICENSE" in lic and b"Version 3" in lic and lic.replace(b"\r\n", b"").count(b"\n") == 0, len(lic))
     check("목록 해시·크기 = 설치된 파일", all(sha(INSTALL / f["name"]) == f["sha256"] and (INSTALL / f["name"]).stat().st_size == f["size"]
                                          for f in m["files"]))
     check("설치된 앱·훅 = 빌드한 파일(담긴 바이트 그대로)", sha(INSTALL / "pcdeck.exe") == sha(app_src) and sha(INSTALL / "pcdeck-hook.exe") == sha(hook_src))
@@ -552,13 +586,13 @@ def body(a):
     u = reg_values(REG + r"\Uninstall\pcdeck") or {}
     today = datetime.date.today().strftime("%Y%m%d")
     expect = {
-        "DisplayName": "pcdeck", "DisplayVersion": "0.1.0", "DisplayIcon": f"{INSTALL}\\pcdeck.exe,0", "InstallLocation": str(INSTALL),
+        "DisplayName": "pcdeck", "DisplayVersion": CUR, "DisplayIcon": f"{INSTALL}\\pcdeck.exe,0", "InstallLocation": str(INSTALL),
         "UninstallString": f"\"{INSTALL}\\pcdeck-setup.exe\" /uninstall", "NoModify": 1, "NoRepair": 1, "InstallDate": today,
     }
     check("제거 항목 값(SPEC §1 표 — 따옴표·공백 경로)", all(u.get(k, (None,))[0] == v for k, v in expect.items()),
           {k: u.get(k, (None,))[0] for k in expect})
     est = u.get("EstimatedSize", (0, 0))
-    total = sum((INSTALL / n).stat().st_size for n in ("pcdeck.exe", "pcdeck-hook.exe", "pcdeck-setup.exe"))
+    total = sum((INSTALL / f["name"]).stat().st_size for f in m["files"])  # 설치기는 목록에 오른 파일 전부(문서·LICENSE.txt 포함)의 크기를 더한다
     check("EstimatedSize = DWORD KiB(올림)", est[1] == winreg.REG_DWORD and est[0] == (total + 1023) // 1024, est)
     check("Publisher 없음(이름 미정 — R8)", "Publisher" not in u)
     check("Run 값 = \"<폴더>\\pcdeck.exe\"(체크 상자 기본 켬)", reg_value(REG + r"\Run", "pcdeck") == f"\"{INSTALL}\\pcdeck.exe\"")
@@ -578,15 +612,15 @@ def body(a):
         watch.close()
     check("실행 중이던 앱이 WM_CLOSE 로 정상 종료(종료 코드 0, 기록 `wm-close → quit`)", ec == 0 and "wm-close → quit" in events_text()[ev_before:],
           f"exit={ec}")
-    check("다시 설치 뒤 목록 version 0.1.0·파일 일곱", manifest()["version"] == "0.1.0" and set(os.listdir(INSTALL)) == INSTALL_FILES)
+    check(f"다시 설치 뒤 목록 version {CUR}·파일 여덟", manifest()["version"] == CUR and set(os.listdir(INSTALL)) == INSTALL_FILES)
     pid = wait_app()
     check("[pcdeck 시작] → 다시 실행", pid is not None)
 
-    print("[5] 높은 버전 /update 0.2.0(실행 중 앱 WM_CLOSE)", flush=True)
+    print(f"[5] 높은 버전 /update {HIGHER}(실행 중 앱 WM_CLOSE)", flush=True)
     watch = ProcWatch(pid) if pid else None
     ev_before = len(events_text())
     reg_value_before = reg_value(REG + r"\Run", "pcdeck")
-    rc = run_setup(setup, TEST_ARGS + ["/test-version", "0.2.0", "/update", "0.2.0", "/test-auto"])
+    rc = run_setup(setup, TEST_ARGS + ["/test-version", HIGHER, "/update", HIGHER, "/test-auto"])
     check("업데이트 → 종료 코드 0", rc == 0, f"rc={rc}")
     ec = watch.exit_code(20) if watch else None
     if watch:
@@ -594,8 +628,8 @@ def body(a):
     ev = events_text()[ev_before:]
     check("업데이트: 실행 중 앱이 WM_CLOSE 로 정상 종료(종료 코드 0·`wm-close → quit`·`exit` 기록)", ec == 0 and "wm-close → quit" in ev and " exit" in ev,
           f"exit={ec}")
-    check("업데이트 뒤 목록 0.2.0·제거 항목 DisplayVersion 0.2.0", manifest()["version"] == "0.2.0"
-          and reg_value(REG + r"\Uninstall\pcdeck", "DisplayVersion") == "0.2.0")
+    check(f"업데이트 뒤 목록 {HIGHER}·제거 항목 DisplayVersion {HIGHER}", manifest()["version"] == HIGHER
+          and reg_value(REG + r"\Uninstall\pcdeck", "DisplayVersion") == HIGHER)
     check("업데이트는 Run 값을 그대로 둔다", reg_value(REG + r"\Run", "pcdeck") == reg_value_before)
     check("업데이트 뒤 .pcdeck-old·.pcdeck-new 0", set(os.listdir(INSTALL)) == INSTALL_FILES, sorted(os.listdir(INSTALL)))
     pid = wait_app()
@@ -603,14 +637,14 @@ def body(a):
 
     print("[6] 낮은 버전·버전 불일치", flush=True)
     snap = install_snapshot()
-    rc = run_setup(setup, TEST_ARGS + ["/test-version", "0.0.9", "/test-auto"])
+    rc = run_setup(setup, TEST_ARGS + ["/test-version", LOWER, "/test-auto"])
     check("낮은 버전 설치 화면 → 종료 코드 4(다운그레이드 거부)", rc == 4, f"rc={rc}")
-    rc = run_setup(setup, TEST_ARGS + ["/test-version", "0.0.9", "/update", "0.0.9", "/test-auto"])
+    rc = run_setup(setup, TEST_ARGS + ["/test-version", LOWER, "/update", LOWER, "/test-auto"])
     check("낮은 버전 /update → 종료 코드 4", rc == 4, f"rc={rc}")
-    rc = run_setup(setup, TEST_ARGS + ["/test-version", "0.2.0", "/update", "0.3.0", "/test-auto"])
+    rc = run_setup(setup, TEST_ARGS + ["/test-version", HIGHER, "/update", HIGHER2, "/test-auto"])
     check("/update 버전 ≠ 설치기 버전 → 종료 코드 3", rc == 3, f"rc={rc}")
-    check("거부 동안 설치 폴더·목록·제거 항목 그대로·앱 계속 실행", install_snapshot() == snap and manifest()["version"] == "0.2.0"
-          and reg_value(REG + r"\Uninstall\pcdeck", "DisplayVersion") == "0.2.0" and app_mutex_exists())
+    check("거부 동안 설치 폴더·목록·제거 항목 그대로·앱 계속 실행", install_snapshot() == snap and manifest()["version"] == HIGHER
+          and reg_value(REG + r"\Uninstall\pcdeck", "DisplayVersion") == HIGHER and app_mutex_exists())
 
     print("[7] 제거 거부 둘", flush=True)
     installed_setup = INSTALL / "pcdeck-setup.exe"

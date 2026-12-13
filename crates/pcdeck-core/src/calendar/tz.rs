@@ -60,6 +60,7 @@ type SetMillisFn = unsafe extern "C" fn(UCal, f64, *mut i32);
 type GetFn = unsafe extern "C" fn(UCal, i32, *mut i32) -> i32;
 type CanonicalFn = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i8, *mut i32) -> i32;
 type DefaultZoneFn = unsafe extern "C" fn(*mut u16, i32, *mut i32) -> i32;
+type WindowsIdFn = unsafe extern "C" fn(*const u16, i32, *const u8, *mut u16, i32, *mut i32) -> i32;
 
 struct IcuFns {
     open: OpenFn,
@@ -72,6 +73,10 @@ struct IcuFns {
     get: GetFn,
     canonical: CanonicalFn,
     default_zone: DefaultZoneFn,
+    /// `ucal_getHostTimeZone`(ICU 65+ — 옛 icu.dll 에는 없을 수 있어 없어도 나머지는 쓴다)
+    host_zone: Option<DefaultZoneFn>,
+    /// `ucal_getTimeZoneIDForWindowsID`(ICU 52+) — `host_zone` 이 없을 때 Windows 시간대 키 이름을 IANA 이름으로
+    windows_id: Option<WindowsIdFn>,
 }
 
 fn load_fns() -> Option<IcuFns> {
@@ -101,6 +106,12 @@ fn load_fns() -> Option<IcuFns> {
             default_zone: std::mem::transmute::<unsafe extern "system" fn() -> isize, DefaultZoneFn>(p(s!(
                 "ucal_getDefaultTimeZone"
             ))?),
+            // int32_t ucal_getHostTimeZone(UChar*, int32_t, UErrorCode*) ·
+            // int32_t ucal_getTimeZoneIDForWindowsID(const UChar*, int32_t, const char*, UChar*, int32_t, UErrorCode*)
+            host_zone: p(s!("ucal_getHostTimeZone"))
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, DefaultZoneFn>(f)),
+            windows_id: p(s!("ucal_getTimeZoneIDForWindowsID"))
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, WindowsIdFn>(f)),
         })
     }
 }
@@ -147,6 +158,48 @@ pub fn system_zone_id() -> Option<String> {
     let mut status: i32 = 0;
     // SAFETY: out 은 128 칸, status 는 출력 자리.
     let n = unsafe { (f.default_zone)(out.as_mut_ptr(), out.len() as i32, &mut status) };
+    zone_out(&out, n, status)
+}
+
+/// 이 PC 의 **지금** 시간대 이름 — ICU 기본 시간대(프로세스 안에 처음 값으로 남는다)를 거치지 않고 OS 에 다시 묻는다(R-045 #9:
+/// 앱이 켜진 채 시간대를 바꿨는지 알아내는 데 쓴다). `ucal_getHostTimeZone`("detected from the current host system configuration by
+/// querying the host operating system … does not depend on or update the default time zone")이 있으면 그것, 없으면
+/// `GetDynamicTimeZoneInformation` 의 시간대 키 이름(예: "Korea Standard Time")을 `ucal_getTimeZoneIDForWindowsID`(지역 지정 없음 = 대표
+/// 이름)로 바꾼다. 알 수 없으면 `None`.
+pub fn host_zone_id() -> Option<String> {
+    let f = icu()?;
+    let from_host = f.host_zone.and_then(|host| {
+        let mut out = [0u16; 128];
+        let mut status: i32 = 0;
+        // SAFETY: out 은 128 칸, status 는 출력 자리. 서명은 ucal.h 그대로.
+        let n = unsafe { host(out.as_mut_ptr(), out.len() as i32, &mut status) };
+        zone_out(&out, n, status)
+    });
+    from_host.or_else(|| windows_zone_id(f))
+}
+
+fn windows_zone_id(f: &IcuFns) -> Option<String> {
+    use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation};
+    let to_iana = f.windows_id?;
+    let mut tzi = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: 출력 구조체 하나를 채운다. 실패 = TIME_ZONE_ID_INVALID(0xFFFFFFFF).
+    if unsafe { GetDynamicTimeZoneInformation(&mut tzi) } == u32::MAX {
+        return None;
+    }
+    let key = &tzi.TimeZoneKeyName;
+    let len = key.iter().position(|&c| c == 0).unwrap_or(key.len());
+    if len == 0 {
+        return None;
+    }
+    let mut out = [0u16; 128];
+    let mut status: i32 = 0;
+    // SAFETY: key 는 len 개의 UTF-16(길이를 준다), 지역은 NULL(지정 없음), out 은 128 칸.
+    let n = unsafe { to_iana(key.as_ptr(), len as i32, std::ptr::null(), out.as_mut_ptr(), out.len() as i32, &mut status) };
+    zone_out(&out, n, status)
+}
+
+/// ICU 가 채운 시간대 이름 출력 → 알려진 이름(`Etc/Unknown`·빈 값·잘린 값·모르는 이름은 `None`).
+fn zone_out(out: &[u16], n: i32, status: i32) -> Option<String> {
     if failed(status) || n <= 0 || n as usize >= out.len() {
         return None;
     }
@@ -275,6 +328,12 @@ impl Zones {
         Zones::open(&system_zone_id()?)
     }
 
+    /// 운영 첫 열기(R-045 #9): OS 에 지금 묻은 이름 `host`([`host_zone_id`])로 연다 — 바뀜 비교 기준이 실제로 연 시간대와 같아야
+    /// 하므로. 이름이 없거나 열지 못할 때만 ICU 기본 시간대([`Zones::system`])로 연다. 비교 기준은 언제나 결과의 [`Zones::local_zone`].
+    pub fn open_host(host: Option<&str>) -> Option<Zones> {
+        host.and_then(Zones::open).or_else(Zones::system)
+    }
+
     pub fn local_zone(&self) -> &str {
         &self.local_id
     }
@@ -340,6 +399,40 @@ mod tests {
         assert_eq!(ms, 1_795_050_000_000);
         assert_eq!(z.utc_to_local(ms).unwrap(), dt(2026, 11, 19, 10, 0));
         assert_eq!(z.utc_to_wall("UTC", ms).unwrap(), dt(2026, 11, 19, 1, 0));
+    }
+
+    /// R-045 #9: OS 에 다시 묻는 지금 시간대 — 두 경로(ICU 호스트 탐지·Windows 키 이름 변환) 모두 이 PC 에서 알려진 이름을 내고,
+    /// 시간대를 바꾸지 않은 지금은 같은 시각을 같은 현지 시각으로 바꾼다(ICU 기본 시간대와 같은 시간대).
+    #[test]
+    fn host_zone_is_detected_both_ways_and_agrees_with_the_default() {
+        let f = icu().unwrap();
+        let host = host_zone_id().expect("지금 시간대");
+        assert!(known_zone(&host), "{host}");
+        let via_windows = windows_zone_id(f).expect("Windows 시간대 키 이름 → IANA");
+        assert!(known_zone(&via_windows), "{via_windows}");
+        let default = system_zone_id().expect("ICU 기본 시간대");
+        let ms = 1_795_050_000_000;
+        for id in [&host, &via_windows] {
+            let mut a = Zones::open(id).unwrap();
+            let mut b = Zones::open(&default).unwrap();
+            assert_eq!(a.utc_to_local(ms), b.utc_to_local(ms), "{id} vs {default}");
+            assert_eq!(a.utc_to_local(ms + 182 * 86_400_000), b.utc_to_local(ms + 182 * 86_400_000), "{id} vs {default}(반년 뒤 서머타임)");
+        }
+    }
+
+    /// R-045 #9 후속: 첫 열기는 OS 에 지금 묻은 이름으로 연다(ICU 기본 시간대가 그와 달라도). 이름이 없거나 모르는 이름일 때만
+    /// 기본 시간대로 연다 — 어느 쪽이든 바뀜 비교 기준은 실제로 연 시간대(`local_zone`).
+    #[test]
+    fn open_host_uses_the_asked_zone_and_falls_back_to_the_default() {
+        let default = system_zone_id().expect("ICU 기본 시간대");
+        // 기본 시간대와 다른 이름을 고른다
+        let other = if default == "America/New_York" { "Europe/Berlin" } else { "America/New_York" };
+        let z = Zones::open_host(Some(other)).expect("열림");
+        assert_eq!(z.local_zone(), other, "기본 시간대({default})가 아니라 물어본 이름으로 연다");
+        for host in [None, Some("Mars/Olympus_Mons")] {
+            let z = Zones::open_host(host).expect("기본으로 열림");
+            assert_eq!(z.local_zone(), default, "{host:?}");
+        }
     }
 
     #[test]

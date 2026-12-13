@@ -4,9 +4,12 @@
 use pcdeck_core::ipc::update::{UpdateCommand, text};
 use pcdeck_core::update::state::{Reason, text as state_text};
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn line_with<'a>(d: &'a str, marker: &str) -> &'a str {
@@ -17,7 +20,7 @@ fn line_with<'a>(d: &'a str, marker: &str) -> &'a str {
 
 #[test]
 fn every_screen_string_is_in_the_03_row_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let row = line_with(&d, "| 화면·명령 문구 `[R6 S6]` |");
     for s in text::ALL {
         // 연속 실패 안내·저장 실패 글은 같은 문구를 "사용자 문구" 행(IF-07)이 이미 싣는다 — 두 행 중 하나에 있으면 된다
@@ -36,7 +39,7 @@ fn every_screen_string_is_in_the_03_row_verbatim() {
 
 #[test]
 fn commands_setting_key_and_sections_are_in_03() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let row = line_with(&d, "| 업데이트 `[R6]` |");
     for c in UpdateCommand::NAMES {
         assert!(row.contains(&format!("`{c}`")), "IF-09 행에 {c} 없음");

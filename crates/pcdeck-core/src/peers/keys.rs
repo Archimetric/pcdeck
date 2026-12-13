@@ -6,6 +6,7 @@
 //! 데이터 폴더 = `DataHome`(비로밍 `FOLDERID_LocalAppData` — §3.1 O-#24; 시험은 `PCDECK_HOME` 시험 홈, 운영 경로 거부는
 //! `DataHome::guard_path`). 백업 사본을 만들지 않는다(개발 규칙 §16 ④). 복호한 블롭은 [`SecretBytes`] 로 들고 가져오기 직후 지운다.
 //! DPAPI 의미는 R4 `claude::token` 머리말의 공식 문서 대조(2026-11-12)와 같다 — 같은 함수·같은 플래그(엔트로피만 다름).
+//! 호출은 `crate::dpapi` 한 곳(출력 버퍼 지우기·`LocalFree` 규칙 하나).
 //!
 //! **"읽을 수 없음" 상태와 조용한 재생성 금지**(§3.1 "파일이 풀리지 않음" 행 + N-04): [`load`] 는 키를 만들지 않는다.
 //! {파일: 없음 / 손상(복호 실패·블롭 형식·크기) / 정상} × {자기 행: 없음 / 공개 키 일치 / 불일치} 9칸 판정:
@@ -37,11 +38,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use rusqlite::Connection;
-use windows::Win32::Foundation::{ERROR_FILE_EXISTS, GENERIC_WRITE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{ERROR_FILE_EXISTS, GENERIC_WRITE};
 use windows::Win32::Security::Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW};
-use windows::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-};
 use windows::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION};
 use windows::Win32::Storage::FileSystem::{
     CREATE_ALWAYS, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_CREATION_DISPOSITION, FILE_SHARE_NONE,
@@ -50,7 +48,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::HSTRING;
 
 use super::crypto::cng::X25519KeyPair;
-use super::crypto::{CryptoError, SecretBytes, wipe};
+use super::crypto::{CryptoError, SecretBytes};
 use super::store::{self, KeyReplaced, StoreError};
 use crate::claude::receiver::runfiles;
 use crate::claude::receiver::sec::{self, Owned, SecurityDescriptor, win32_of};
@@ -333,21 +331,7 @@ fn write_new_key(home: &DataHome, pair: &X25519KeyPair, mode: FileMode) -> Resul
 
 /// DPAPI(현재 사용자 범위)로 감싼다.
 fn protect(plain: &[u8]) -> Result<Vec<u8>, KeyError> {
-    let len = u32::try_from(plain.len()).map_err(|_| KeyError::Protect(0))?;
-    let input = CRYPT_INTEGER_BLOB { cbData: len, pbData: plain.as_ptr().cast_mut() };
-    let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 입력·엔트로피는 함수 동안 살아 있는 읽기 전용 버퍼(함수가 쓰지 않는다), 설명·예약·프롬프트 없음,
-    // out 은 출력 자리(LocalFree 로 푼다). 플래그 = UI 금지만(LOCAL_MACHINE 아님 — 현재 사용자 범위).
-    unsafe { CryptProtectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-        .map_err(|e| KeyError::Protect(win32_of(&e)))?;
-    // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼.
-    let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    // SAFETY: CryptProtectData 가 준 버퍼를 한 번 푼다.
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-    }
-    Ok(blob)
+    crate::dpapi::protect(plain, ENTROPY).map_err(KeyError::Protect)
 }
 
 /// 감싼 덩어리를 푼다. 실패 = Win32 오류 번호(변조·손상·다른 사용자·다른 엔트로피). 결과는 drop 에서 지워진다.
@@ -355,23 +339,11 @@ fn unprotect(blob: &[u8]) -> Result<SecretBytes, u32> {
     if blob.is_empty() {
         return Err(0);
     }
-    let len = u32::try_from(blob.len()).map_err(|_| 0u32)?;
-    let input = CRYPT_INTEGER_BLOB { cbData: len, pbData: blob.as_ptr().cast_mut() };
-    let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 위와 같음. 설명 문자열은 받지 않는다(None).
-    unsafe { CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-        .map_err(|e| win32_of(&e))?;
-    // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼 — 복사한 뒤 지우고 푼다.
-    let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
-    let mut copy = SecretBytes::with_capacity(plain.len());
-    copy.extend_from_slice(plain);
-    wipe(plain);
-    // SAFETY: CryptUnprotectData 가 준 버퍼를 한 번 푼다.
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-    }
-    Ok(copy)
+    crate::dpapi::unprotect_with(blob, ENTROPY, |plain| {
+        let mut copy = SecretBytes::with_capacity(plain.len());
+        copy.extend_from_slice(plain);
+        copy
+    })
 }
 
 /// 키 파일 쓰기 — **peers 의 유일한 파일 쓰기 열기 지점**. 소유자·SYSTEM 만 접근하는 보호된 DACL 을 만들 때 걸고

@@ -137,6 +137,11 @@ impl View {
         self.ready_taken = false;
         self.problem = None;
     }
+
+    /// 확인을 건너뛰어야 하는 상태 — 받는 중·준비된 설치 파일·넘긴 설치 파일. [지금 확인] 응답과 작업 스레드가 같은 판정을 쓴다(R-045 #25).
+    fn blocks_check(&self) -> bool {
+        self.busy.is_some() || self.ready.is_some() || self.ready_taken
+    }
 }
 
 struct Shared {
@@ -327,7 +332,7 @@ impl UpdateHandle {
             return CheckRequest::NoSource;
         }
         let mut v = lock(&self.shared.view);
-        if v.busy.is_some() || v.ready.is_some() {
+        if v.blocks_check() {
             return CheckRequest::Busy;
         }
         let now = mono_ms();
@@ -556,7 +561,7 @@ impl Worker {
                 return;
             }
             let mut v = lock(&self.shared.view);
-            if v.busy.is_some() || v.ready.is_some() || v.ready_taken {
+            if v.blocks_check() {
                 return; // 받는 중·준비된 설치 파일이 있으면 확인은 건너뛴다
             }
             v.busy = Some(State::Checking);

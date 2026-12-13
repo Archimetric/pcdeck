@@ -14,9 +14,12 @@ use pcdeck_core::settings::defs::{
 };
 use std::collections::BTreeSet;
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn section<'a>(doc: &'a str, start: &str, end: &str) -> &'a str {
@@ -41,7 +44,7 @@ fn backticks(cell: &str) -> Vec<String> {
 /// 테이블마다 **가장 새 정의**(뒤 버전 상수가 앞 버전 상수를 덮는다 — R5 의 `devices`)를 03 원문과 대조한다.
 #[test]
 fn ddl_matches_03_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let sql = section(&d, "### 4.3 DDL", "### 4.4");
     let all: Vec<&(&str, &[&str])> =
         R1_TABLES.iter().chain(R2_TABLES.iter()).chain(R2B_TABLES.iter()).chain(R3_TABLES.iter()).chain(R4_TABLES.iter()).chain(R5_TABLES.iter()).chain(R9_REDEFINED_TABLES.iter()).chain(R9_TABLES.iter()).collect();
@@ -77,7 +80,7 @@ fn devices_v1_to_v6_diff_is_exactly_p9_p16_p21_p27() {
     }
     assert_eq!(text, v6[0], "v1 → v6 차이가 정정 목록 밖에도 있다");
     assert_eq!(&v1[1..], &v6[1..], "devices 색인은 그대로");
-    let d = doc();
+    let Some(d) = doc() else { return };
     assert!(section(&d, "### 4.3 DDL", "### 4.4").contains(v6[0]));
 }
 
@@ -85,7 +88,7 @@ fn devices_v1_to_v6_diff_is_exactly_p9_p16_p21_p27() {
 #[test]
 fn peer_enums_match_03_check_values() {
     use pcdeck_core::peers::types::{PairingResult, PairingRole, PermLevel, Transport, TrustState};
-    let d = doc();
+    let Some(d) = doc() else { return };
     let sql = section(&d, "### 4.3 DDL", "### 4.4");
     let check_of = |table: &str, col: &str| -> Vec<String> {
         let start = sql.find(&format!("CREATE TABLE {table} (")).unwrap();
@@ -125,7 +128,7 @@ fn actor_name(a: Actor) -> &'static str {
 
 #[test]
 fn event_kinds_match_03_table() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let rows = table_rows(section(&d, "### 4.5 `event_log.kind`", "### 4.6"));
     let mut doc_kinds = BTreeSet::new();
     for row in &rows {
@@ -149,7 +152,7 @@ fn event_kinds_match_03_table() {
 
 #[test]
 fn error_codes_match_03_table() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let rows = table_rows(section(&d, "### 5.1 공통 에러 코드", "### 5.2"));
     // 첫 칸의 백틱 값 중 대문자·밑줄로만 된 것이 코드다(`[v1.1-②]` 같은 개정 표시는 뺀다)
     let doc_codes: BTreeSet<String> = rows
@@ -166,7 +169,26 @@ fn error_codes_match_03_table() {
 
 #[test]
 fn settings_match_03_table() {
-    let d = doc();
+    // R5-T5: `peer_port` — 03 §4.6 에 행이 생겨 아래 일반 경로(기본값 첫 백틱 값·소비 모듈 "내 기기 수신기")로 대조한다. 행이
+    // 빠지면 일반 경로가 "03 §4.6 에 peer_port 없음" 으로 실패한다. 추가로: 설정 기본값 = 수신기 코드 기본 번호, 범위 = D-1.2.
+    // (문서 없이도 되는 검사라 문서가 없는 트리에서도 먼저 돈다.)
+    {
+        use pcdeck_core::peers::types::{PEER_PORT_KEY, PEER_PORT_MAX, PEER_PORT_MIN};
+        let def = DEFS.iter().find(|d| d.key == PEER_PORT_KEY).expect("peer_port 정의");
+        assert_eq!(def.default, pcdeck_core::peers::net::DEFAULT_PEER_PORT.to_string(), "설정 기본값 = 수신기 기본 번호");
+        assert_eq!((PEER_PORT_MIN, PEER_PORT_MAX), (1024, 49151));
+    }
+    // R5-T6b: `peer_lan_listen` — 03 §4.6 행(기본 `0`, "내 기기 수신기")은 아래 일반 경로로 대조한다. 추가로: 기본값 = 사양 §4.6
+    // 제품 결정 "LAN 받기 = 기본 끔" = 코어 상수(수신기가 행이 없을 때 쓰는 값), 사용자가 바꿀 수 있는 키, 0·1 만.
+    {
+        use pcdeck_core::peers::types::{PEER_LAN_LISTEN_DEFAULT, PEER_LAN_LISTEN_KEY};
+        let def = DEFS.iter().find(|d| d.key == PEER_LAN_LISTEN_KEY).expect("peer_lan_listen 정의");
+        assert_eq!((def.default, PEER_LAN_LISTEN_DEFAULT), ("0", "0"), "기본 끔");
+        assert_eq!(def.consumer, CONSUMER_PEERS);
+        assert!(def.user_settable);
+        assert!((def.validate)("0").is_ok() && (def.validate)("1").is_ok() && (def.validate)("on").is_err());
+    }
+    let Some(d) = doc() else { return };
     let rows = table_rows(section(&d, "### 4.6 설정 키 목록", "## 5."));
     let consumer_ko = |c: &str| match c {
         x if x == CONSUMER_BAR => "막대 창",
@@ -185,27 +207,8 @@ fn settings_match_03_table() {
     };
     // R4-T1: Claude 칩 키 6개 — 2026-11-15 CTO 가 03 §4.6 에 행을 넣었다(아래 일반 경로로 대조). 행이 빠지면 D-9 대조로 떨어진다.
     // 그때까지 이름·기본값의 근거는 MASTERPLAN-R4 D-9 의 "`키`(기본값" 표기 — 그 글자와 대조한다.
-    let plan_r4 = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/r4/MASTERPLAN-R4.md"))
-        .expect("MASTERPLAN-R4.md 를 읽을 수 있어야 함");
+    let plan_r4 = design_docs::read("docs/r4/MASTERPLAN-R4.md").expect("docs/plan 이 있으면 MASTERPLAN-R4.md 도 읽혀야 함");
     let d9 = section(&plan_r4, "**D-9 DB·설정 키·마이그레이션.**", "**D-10");
-    // R5-T5: `peer_port` — 03 §4.6 에 행이 생겨 아래 일반 경로(기본값 첫 백틱 값·소비 모듈 "내 기기 수신기")로 대조한다. 행이
-    // 빠지면 일반 경로가 "03 §4.6 에 peer_port 없음" 으로 실패한다. 추가로: 설정 기본값 = 수신기 코드 기본 번호, 범위 = D-1.2.
-    {
-        use pcdeck_core::peers::types::{PEER_PORT_KEY, PEER_PORT_MAX, PEER_PORT_MIN};
-        let def = DEFS.iter().find(|d| d.key == PEER_PORT_KEY).expect("peer_port 정의");
-        assert_eq!(def.default, pcdeck_core::peers::net::DEFAULT_PEER_PORT.to_string(), "설정 기본값 = 수신기 기본 번호");
-        assert_eq!((PEER_PORT_MIN, PEER_PORT_MAX), (1024, 49151));
-    }
-    // R5-T6b: `peer_lan_listen` — 03 §4.6 행(기본 `0`, "내 기기 수신기")은 아래 일반 경로로 대조한다. 추가로: 기본값 = 사양 §4.6
-    // 제품 결정 "LAN 받기 = 기본 끔" = 코어 상수(수신기가 행이 없을 때 쓰는 값), 사용자가 바꿀 수 있는 키, 0·1 만.
-    {
-        use pcdeck_core::peers::types::{PEER_LAN_LISTEN_DEFAULT, PEER_LAN_LISTEN_KEY};
-        let def = DEFS.iter().find(|d| d.key == PEER_LAN_LISTEN_KEY).expect("peer_lan_listen 정의");
-        assert_eq!((def.default, PEER_LAN_LISTEN_DEFAULT), ("0", "0"), "기본 끔");
-        assert_eq!(def.consumer, CONSUMER_PEERS);
-        assert!(def.user_settable);
-        assert!((def.validate)("0").is_ok() && (def.validate)("1").is_ok() && (def.validate)("on").is_err());
-    }
     for def in DEFS {
         if def.key.starts_with("claude_") && !rows.iter().any(|r| backticks(&r[0]).first().map(String::as_str) == Some(def.key)) {
             assert!(d9.contains(&format!("`{}`({}", def.key, def.default)), "{} 의 이름·기본값이 MASTERPLAN-R4 D-9 와 다름", def.key);
@@ -243,7 +246,7 @@ fn settings_match_03_table() {
 #[test]
 fn mode_enums_match_03_check_values() {
     use pcdeck_core::modes::types::{ActionStatus, ActionType, ItemType, PresetKind, RestorePolicy, RunState, TriggerSource};
-    let d = doc();
+    let Some(d) = doc() else { return };
     let sql = section(&d, "### 4.3 DDL", "### 4.4");
     let check_of = |table: &str, col: &str| -> BTreeSet<String> {
         let start = sql.find(&format!("CREATE TABLE {table} (")).unwrap();
@@ -270,7 +273,7 @@ fn storage_enums_match_03_check_values() {
         Category, CloudActionResult, CloudActionType, CloudTrust, ExecutedAction, HashKind, ItemResult, LedgerState,
         ProposedAction, RuleKind, ScanScope, ScanStatus,
     };
-    let d = doc();
+    let Some(d) = doc() else { return };
     let sql = section(&d, "### 4.3 DDL", "### 4.4");
     let check_of = |table: &str, col: &str| -> Vec<String> {
         let start = sql.find(&format!("CREATE TABLE {table} (")).unwrap();
@@ -306,7 +309,7 @@ fn storage_enums_match_03_check_values() {
 /// R2: 엔진이 쓰는 `mode_event` 의 `event` 값이 03 §4.5 표에 있는 값이다.
 #[test]
 fn mode_event_values_are_in_03_table() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let rows = table_rows(section(&d, "### 4.5 `event_log.kind`", "### 4.6"));
     let row = rows.iter().find(|r| r[0].contains("`mode_event`")).unwrap();
     for v in ["applied", "reverted", "recovered", "revert_failed", "completed"] {

@@ -38,9 +38,6 @@
 //!     다시 읽는다). 결과 말풍선은 띄우지 않는다(대시보드가 결과를 보여 준다) — 막대의 "직접 확인"은 그대로 켠다.
 //!   - 안전 모드·엔진 없음: `LOCAL_REFUSED` "안전 모드에서는 작업 모드를 쓸 수 없습니다".
 //!   - `modes.apply` 의 `trigger` 는 대시보드에서 언제나 `manual`(미리보기 토큰 필요). 카운트다운 자동 적용은 막대 쪽이 한다.
-//! - **[`mode_status`]**: 지금 상태 한눈에(엔진 사용 가능 여부, 진행 중, 적용 중인 실행, 복구 대기 수) — 빌림 중이면 `None`.
-//! - **[`on_mode_change`]**`(fn())`: 모드 상태가 바뀔 때마다(목록·실행 기록을 다시 읽은 뒤) UI 스레드에서 불린다. 대시보드가
-//!   열려 있을 때 `modes.runs` 를 다시 묻거나 푸시하는 데 쓴다. 같은 함수를 두 번 넣어도 한 번만 불린다.
 //! - 패널 [+]·미리보기 [편집] → [`open_dashboard`]`(`[`DashboardTab::Modes`]`)` (페이지 주소 조각 `#modes`).
 //!
 //! ## R2c-T3a — 일괄 최적화 (대시보드 R2c-T3b 와의 계약)
@@ -49,7 +46,6 @@
 //! - **실행(①·② `optimize.apply`)·되돌리기는 패널 카드에서만** 한다(`modes_ui::optimize`). 이 파일에는 대시보드용 일괄 최적화
 //!   실행 함수가 없다 — 대시보드는 목록 고르기(`optimize.heavy_list`/`heavy_save`)·보호 목록·기록(`optimize.runs`)만 쓴다.
 //!   ② 의 되돌리기는 작업 모드와 같은 실행(`modes.revert` — 막대 "일괄 최적화 ② N분" + 패널·트레이 [되돌리기]).
-//! - [`ModeStatus::busy`] 에 `"optimizing"`(① 또는 ② 실행 중)이 더해졌다.
 
 //!
 //! ## R3-T4 — 저장공간 (대시보드 R3-T5 와의 계약)
@@ -63,7 +59,6 @@
 use crate::modes_ui::{self, worker};
 use pcdeck_core::error::CoreError;
 use pcdeck_core::ipc::modes::{ModeCommand, ModePayload};
-use pcdeck_core::modes::RunState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DashboardTab {
@@ -225,52 +220,8 @@ pub fn mode_request(command: ModeCommand, reply: ModeReply) {
     );
 }
 
-/// 지금 모드 상태 (대시보드 표시용).
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // R2-T3b 연결 지점 (머리말)
-pub struct ModeStatus {
-    /// None = 쓸 수 있음, Some = 쓸 수 없는 이유(안전 모드 등)
-    pub unavailable: Option<String>,
-    /// 이 앱이 적용·되돌리기·일괄 최적화 실행 중 ("applying"·"reverting"·"optimizing")
-    pub busy: Option<&'static str>,
-    /// 화면이 다루는 실행 (적용 중·적용됨·되돌리기 실패) — (run_id, preset_id, 모드 이름, 상태, 적용 시각)
-    pub current: Option<(i64, Option<i64>, String, RunState, Option<i64>)>,
-    /// 복구 안내를 기다리는 실행 수
-    pub recovery_pending: usize,
-    /// 막대에 보이는 글자 ("수업 모드 12분") — 발표 모드 가림 적용
-    pub bar_text: Option<String>,
-}
-
-/// 빌림 중(재진입)이면 `None` — 잠시 뒤 다시 묻는다.
-#[allow(dead_code)] // R2-T3b 연결 지점 (머리말)
-pub fn mode_status() -> Option<ModeStatus> {
-    let unavailable = worker::unavailable().map(|u| u.text().to_owned());
-    crate::app::with(|a| {
-        let m = &a.modes;
-        ModeStatus {
-            unavailable,
-            busy: m.busy.as_ref().map(|b| match b {
-                modes_ui::model::Busy::Applying(_) => "applying",
-                modes_ui::model::Busy::Reverting(_) => "reverting",
-                modes_ui::model::Busy::Optimizing(_) => "optimizing",
-            }),
-            current: m
-                .current_run()
-                .map(|r| (r.run.id, r.run.preset_id, r.run.preset_name.clone(), r.run.state, r.run.applied_at_ms)),
-            recovery_pending: m.recovery.len(),
-            bar_text: m.bar_mode(a.presentation_active, pcdeck_core::now_ms()).map(|b| b.text),
-        }
-    })
-}
-
 /// 대시보드가 엔진을 직접 불러 모드 목록을 바꾼 뒤(저장·삭제 — `dashboard/mod.rs` 의 `WM_DASH_REPLY`, UI 스레드,
 /// 빌림 밖) — 막대·패널·트레이가 다시 읽는다.
 pub fn modes_changed_elsewhere() {
     modes_ui::flow::refresh_state();
-}
-
-/// 모드 상태가 바뀔 때마다 부를 함수를 등록한다 (머리말).
-#[allow(dead_code)] // R2-T3b 연결 지점 (머리말)
-pub fn on_mode_change(listener: fn()) {
-    modes_ui::add_listener(listener);
 }

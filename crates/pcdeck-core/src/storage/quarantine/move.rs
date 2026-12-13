@@ -2,7 +2,8 @@
 //!
 //! 1. `moving` 행 커밋(`ledger::begin_move` — 격리 경로 = `<보관함 볼륨 GUID 경로>\<YYYYMMDD>\<ledger_id>\payload\<이름>`)
 //! 2. 항목 폴더 + 사이드카(이동 전)
-//! 3. 같은 볼륨 = 원자적 이름 바꾸기 → 격리본 해시 → `source_removed`
+//! 3. 같은 볼륨 = 원자적 이름 바꾸기 → 격리본 해시 → `source_removed`(해시가 실패하면 덮어쓰지 않는 이름 바꾸기로 원래
+//!    자리에 되돌리고 `failed` + `move_failed` — 되돌리지 못할 때만 `moving` + `unresolved`)
 //!    다른 볼륨(또는 시험 주입 복사 방식) = 덮어쓰지 않는 복사 → 두 사본을 해시해 같으면 `verified`(증서
 //!    `VerifiedDuplicateProof`) → 확인된 원본 제거(`remove_verified_duplicate`) → `source_removed`
 //!
@@ -16,7 +17,7 @@ use super::sidecar::{self, Method, Sidecar};
 use super::vault::Vault;
 use super::{QuarantineError, QuarantineOptions, fault, log_event};
 use crate::storage::fault::FaultPoint;
-use crate::storage::fsops::r#move::{copy_moved, rename_moved};
+use crate::storage::fsops::r#move::{copy_moved, rename_moved, undo_rename};
 use crate::storage::fsops::read::{self, Visit, WalkEvent};
 use crate::storage::fsops::remove::{self, ProofError, VerifiedDuplicateProof, remove_verified_duplicate};
 use crate::storage::fsops::{FsError, verbatim_path, volume};
@@ -120,10 +121,19 @@ pub fn quarantine_item(
                 }
             };
             fault(opts, FaultPoint::AfterRenameOs(id))?;
-            let hash = remove::hash_path(&payload, row.is_directory, &mut |_| true).map_err(|e| {
-                let _ = ledger::set_note(conn, id, Some(note::UNRESOLVED));
-                QuarantineError::Fs(e)
-            })?;
+            let hash = match hash_after_rename(&payload, row.is_directory, id, opts) {
+                Ok(h) => h,
+                Err(e) => {
+                    // 격리본을 확인하지 못했다 — 원본을 제자리로 되돌린다(덮어쓰지 않음, 같은 볼륨). 되돌리지 못하면(그사이
+                    // 원위치에 무엇이 생김 등) 격리본은 보관함에 그대로 두고 `unresolved` 로 보인다.
+                    if undo_rename(&ticket).is_ok() {
+                        ledger::set_failed(conn, id, note::MOVE_FAILED)?;
+                    } else {
+                        let _ = ledger::set_note(conn, id, Some(note::UNRESOLVED));
+                    }
+                    return Err(QuarantineError::Fs(e));
+                }
+            };
             let code = (!renamed.same_object).then_some(note::MOVED_OBJECT_CHANGED);
             ledger::set_source_removed(conn, id, Some((&hash.hex, hash.kind, hash.bytes)), code)?;
             let _ = sidecar::update(&item_dir, &sidecar_of(&row, method, Some(&hash.hex)));
@@ -162,6 +172,20 @@ pub fn quarantine_item(
             Ok(MoveOutcome { ledger_id: id, state, same_volume, method, bytes: hash.bytes, note })
         }
     }
+}
+
+/// 같은 볼륨 이름 바꾸기 뒤 격리본 해시(격리 이동·재시작 복구 공용). 시험 훅 `HashAfterRename` 이 참이면 읽기 오류(접근 거부)로
+/// 실패한 것으로 한다.
+pub(crate) fn hash_after_rename(
+    payload: &Path,
+    is_dir: bool,
+    id: i64,
+    opts: &QuarantineOptions<'_>,
+) -> Result<remove::HashRecord, FsError> {
+    if crate::storage::fault::hit(opts.fault, FaultPoint::HashAfterRename(id)) {
+        return Err(FsError::os("ReadFile", crate::storage::fsops::ERROR_ACCESS_DENIED));
+    }
+    remove::hash_path(payload, is_dir, &mut |_| true)
 }
 
 /// 확인된 원본 제거 → `source_removed`(다 지움) 또는 `verified` + `source_remove_partial`(남음).

@@ -40,7 +40,7 @@ use crate::json::{Object, Value};
 use crate::peers::crypto::noise::{HandshakeState, PROLOGUE_LINK, Pattern, Role};
 use crate::peers::net::frame::{self, FrameError};
 use crate::peers::net::tcp::{AUTH_LIFETIME, IncomingConn};
-use crate::peers::store::{self, CounterCheck, DeviceRow, PendingDecision};
+use crate::peers::store::{self, CounterCheck, DeviceRow, PendingDecision, StoreError};
 use crate::peers::types::{MsgType, PeerEventName, Phase, RejectReason, TrustState};
 use crate::peers::wire::{self, Request, Response};
 use crate::peers::{PeerCore, addr, wake};
@@ -51,6 +51,11 @@ pub const DEVICE_RATE_PER_SEC: usize = 5;
 pub const WAKE_RELAY_INTERVAL_MS: u64 = 30_000;
 /// 이웃 확인 — 대상당 5초 1회(§8.1).
 pub const PROBE_INTERVAL_MS: u64 = 5_000;
+/// 종류별 대상당 속도 맵(⑨)의 항목 상한 — 간격이 지난 항목을 걷어내도 차 있으면 새 대상은 `RATE_LIMITED`.
+/// 기기당 초당 5건 × 가장 긴 간격 30초 = 기기당 150항목이므로 정상 사용으로는 닿지 않는다.
+pub const TARGET_MAP_CAP: usize = 4096;
+/// 맵이 이 크기 이상일 때만 걷어낸다(평소 경로는 O(1)).
+const TARGET_MAP_PRUNE_AT: usize = 64;
 /// 상대발 알림 합치기 창(S-23 — 1분).
 pub const NOTICE_MERGE_MS: u64 = 60_000;
 /// 화면이 아직 가져가지 않은 알림 상한(넘으면 오래된 것부터 버린다).
@@ -204,7 +209,8 @@ impl Notifier {
 #[derive(Default)]
 pub struct Limiter {
     per_device: HashMap<String, VecDeque<u64>>,
-    per_target: HashMap<(&'static str, String), u64>,
+    /// (종류, 대상) → (마지막 허용 시각, 그 종류의 간격). 간격을 함께 두어 걷어낼 때 종류마다 자기 간격으로 판정한다.
+    per_target: HashMap<(&'static str, String), (u64, u64)>,
 }
 
 impl Limiter {
@@ -221,13 +227,20 @@ impl Limiter {
         true
     }
 
-    /// `kind` 대상당 `interval_ms` 에 한 번.
+    /// `kind` 대상당 `interval_ms` 에 한 번. 대상 id 는 상대가 보낸 임의 값이라 간격이 지난 항목을 걷어내고 상한을 둔다
+    /// (매번 다른 id 를 보내도 맵이 쌓이지 않는다 — [`TARGET_MAP_CAP`]).
     pub fn allow_target(&mut self, kind: &'static str, target: &str, interval_ms: u64, now: u64) -> bool {
         let k = (kind, target.to_owned());
-        if self.per_target.get(&k).is_some_and(|t| now.saturating_sub(*t) < interval_ms) {
+        if self.per_target.get(&k).is_some_and(|(t, _)| now.saturating_sub(*t) < interval_ms) {
             return false;
         }
-        self.per_target.insert(k, now);
+        if self.per_target.len() >= TARGET_MAP_PRUNE_AT {
+            self.per_target.retain(|_, (t, iv)| now.saturating_sub(*t) < *iv);
+        }
+        if self.per_target.len() >= TARGET_MAP_CAP && !self.per_target.contains_key(&k) {
+            return false;
+        }
+        self.per_target.insert(k, (now, interval_ms));
         true
     }
 }
@@ -383,10 +396,13 @@ pub fn process(
         return fail(ErrorCode::ClockSkew);
     }
     // ⑤ 카운터 — 판정과 갱신이 한 문장(처리 전에 영속).
+    // 활성 행이 없을 때만 `REVOKED` — 요청 기기는 `REVOKED` 를 받으면 이 PC 를 영구 해제하므로, 이 PC 의 DB 일시 오류(잠금·I/O)는
+    // 일시 오류 코드로 답한다.
     match core.with_db(|db| store::accept_counter_in(db.conn(), &peer.device_id, req.counter)) {
         Ok(CounterCheck::Accepted) => {}
         Ok(CounterCheck::Replay) => return fail(ErrorCode::Replay),
-        Err(_) => return fail(ErrorCode::Revoked),
+        Err(StoreError::NoSuchDevice) => return fail(ErrorCode::Revoked),
+        Err(e) => return fail(local_db_error(&e)),
     }
     // ⑤ 기기당 초당 5건.
     let now = core.mono_ms();
@@ -438,7 +454,10 @@ pub fn process(
                 return fail(ErrorCode::NotAllowedByPeer);
             }
         }
-        _ => return fail(ErrorCode::Revoked),
+        // 행이 없거나 활성이 아님 = 해제.
+        Ok(_) => return fail(ErrorCode::Revoked),
+        // 다시 읽지 못함 = 이 PC 의 일시 오류(해제가 아니다 — ⑤ 카운터와 같은 까닭).
+        Err(e) => return fail(local_db_error(&e)),
     }
     let result = execute(core, peer, ty, &req, peer_ip);
     match &result {
@@ -450,6 +469,19 @@ pub fn process(
         Err(code) => record_request(core, &peer.device_id, ty.as_str(), code.as_str()),
     }
     respond(core, &req.msg_id, self_id, &peer.device_id, result)
+}
+
+/// 이 PC 의 DB 오류 → 응답 코드. 잠금(다른 연결이 busy_timeout 보다 오래 쥠) = `BUSY`, 그 밖 = `INTERNAL`. 어느 쪽도 요청 기기가
+/// 해제하지 않는 코드다(`REVOKED` 는 활성 행이 없을 때만).
+fn local_db_error(e: &StoreError) -> ErrorCode {
+    let busy = matches!(
+        e,
+        StoreError::Sqlite(s) if matches!(
+            s.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        )
+    );
+    if busy { ErrorCode::Busy } else { ErrorCode::Internal }
 }
 
 /// ⑩ — 종류별 payload 모양(허용 키 밖 = 거부 — 경로·규칙·MAC 필드 주입 포함).
@@ -668,6 +700,38 @@ mod tests {
         assert!(!l.allow_target("w", "t", 30_000, 29_999));
         assert!(l.allow_target("w", "t", 30_000, 30_000));
         assert!(l.allow_target("w", "u", 30_000, 1), "대상마다 따로");
+    }
+
+    /// 대상당 맵은 간격이 지난 항목을 걷어내 크기가 제한된다 — 매번 다른 대상 id 를 보내도 상주 메모리가 쌓이지 않는다.
+    #[test]
+    fn limiter_target_map_is_bounded() {
+        let mut l = Limiter::default();
+        // 초당 5건(기기당 상한) 속도로 서로 다른 대상 1000개를 200초에 걸쳐.
+        for i in 0..1000u64 {
+            let t = format!("{i:032}");
+            assert!(l.allow_target("w", &t, 30_000, i * 200));
+        }
+        assert!(l.per_target.len() <= 200, "30초 창 안의 항목만 남는다: {}", l.per_target.len());
+        // 간격이 다른 종류의 항목은 자기 간격으로 걷힌다 — 긴 간격 항목을 짧은 간격 기준으로 지우지 않는다.
+        let mut l = Limiter::default();
+        assert!(l.allow_target("long", "x", 30_000, 0));
+        for i in 0..200u64 {
+            assert!(l.allow_target("short", &format!("{i:032}"), 5_000, 10_000 + i));
+        }
+        assert!(!l.allow_target("long", "x", 30_000, 10_500), "긴 간격 항목은 아직 살아 있다");
+        // 한 시점에 상한을 넘는 서로 다른 대상 → 넘는 것은 거부(맵은 상한에서 멈춘다).
+        let mut l = Limiter::default();
+        let mut ok = 0usize;
+        for i in 0..(TARGET_MAP_CAP as u64 + 100) {
+            if l.allow_target("w", &format!("{i:032}"), 30_000, 5) {
+                ok += 1;
+            }
+        }
+        assert_eq!(ok, TARGET_MAP_CAP);
+        assert_eq!(l.per_target.len(), TARGET_MAP_CAP);
+        // 창이 지나면 다시 받는다.
+        assert!(l.allow_target("w", "fresh", 30_000, 40_000));
+        assert!(l.per_target.len() <= 1);
     }
 
     #[test]

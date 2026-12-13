@@ -1,5 +1,5 @@
 'use strict';
-/* 설정 탭 "문서" 칸 — [면책] [개인정보] [이용 조건] [오픈소스 고지] 를 읽기 전용 대화상자로 연다 (R13 T-P, R-028 Q6).
+/* 설정 탭 "문서" 칸 — [면책] [개인정보] [이용 조건] [오픈소스 고지] [라이선스 (GPL-3.0)] 를 읽기 전용 대화상자로 연다 (R13 T-P, R-028 Q6, R-044).
    글은 본체 명령 docs.get 이 준다(앱 실행 파일에 담긴 글 — 지금 화면 언어 판의 일반 글. 네트워크·파일 없음). 이 파일은 글을 그릴 뿐이다.
    오버레이 함정(오버레이 클릭 흡수 함정 — 프로젝트 CLAUDE.md 알려진 함정 참고): 대화상자는 **열 때 DOM 에 넣고 닫으면 DOM 에서 뺀다.**
    display:none · inert · 투명한 덮개로 남겨 두지 않는다 — 닫힌 뒤에는 이 파일이 만든 노드가 문서에 하나도 없어야 한다.
@@ -8,7 +8,7 @@
   const PC = global.PC;
   const h = PC.dom.h;
   const t = (key, params) => PC.t('dash.settings.' + key, params);
-  const DOCS = ['disclaimer', 'privacy', 'terms', 'notices'];
+  const DOCS = ['disclaimer', 'privacy', 'terms', 'notices', 'license'];
   const state = { dlg: null, opener: null, seq: 0, doc: null };
 
   function close() {

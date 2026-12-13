@@ -18,7 +18,7 @@ use crate::peers::crypto::noise::Transport;
 use crate::peers::net::frame::{self, FrameError};
 use crate::peers::store;
 use crate::peers::text::{PeerText, normalize_str};
-use crate::peers::wire::{self, PairMsg};
+use crate::peers::wire::PairMsg;
 use crate::peers::{Permission, PeerCore, PeerError, confirm_value, fingerprint};
 
 /// 승인 창에 보이는 것(코드 없음). 화면 계약(T7a).
@@ -126,9 +126,4 @@ pub fn parse_code(s: &str) -> Option<u32> {
 /// 코드 표시(앞 0 유지).
 pub(crate) fn code_string(c: u32) -> String {
     format!("{c:06}")
-}
-
-/// `wire` 의 권한 문자열 — 화면 응답용.
-pub fn perm_name(p: Permission) -> &'static str {
-    wire::perm_str(p)
 }

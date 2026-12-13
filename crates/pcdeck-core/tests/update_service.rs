@@ -208,9 +208,10 @@ fn round_trip_check_download_verify_and_hold_handle() {
     let hops: Vec<Host> = net.calls().iter().map(|c| c.0).collect();
     assert_eq!(hops, vec![Host::GitHub, Host::GitHub, Host::ReleaseAssets, Host::GitHub, Host::ReleaseAssets]);
     assert!(rejections(&home).is_empty());
-    assert_eq!(h.check_now(), CheckRequest::Started, "준비 파일을 넘긴 뒤 [지금 확인] 은 받지만…");
+    // R-045 #25: 작업 스레드가 건너뛸 확인을 "started" 로 받지 않는다 — 넘긴 준비 파일이 있는 동안은 Busy(수동 간격도 쓰지 않음).
+    assert_eq!(h.check_now(), CheckRequest::Busy, "준비 파일을 넘긴 뒤 [지금 확인] 은 바쁨");
     std::thread::sleep(std::time::Duration::from_millis(200));
-    assert_eq!(net.call_count(), 5, "…준비 파일이 있었던 동안 확인 요청 0(설치 대기)");
+    assert_eq!(net.call_count(), 5, "준비 파일이 있었던 동안 확인 요청 0(설치 대기)");
     drop(ready);
     h.shutdown();
 }

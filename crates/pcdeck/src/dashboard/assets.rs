@@ -602,8 +602,9 @@ mod tests {
         }
         assert!(js.contains("el.value = '';") && js.contains("{ address: takeInput() }"), "저장 즉시 칸 비움 — 주소는 요청 인자로만");
         assert!(js.contains("REFRESH_LOCK_MS = 10000"), "[지금 새로 고침] 10초 잠금");
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap();
-        let s4 = doc.split("**R7 S4 화면 연결(2026-11-19, 앱)**").nth(1).unwrap().lines().next().unwrap();
+        // 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 None — 03 원문 대조만 건너뛰고 화면 쪽 단언은 그대로 돈다
+        let doc = crate::design_docs::read("docs/plan/03-features.md");
+        let s4 = doc.as_deref().map(|d| d.split("**R7 S4 화면 연결(2026-11-19, 앱)**").nth(1).unwrap().lines().next().unwrap());
         for w in [
             "구글 캘린더에서 오늘 일정 읽기",
             "켜면 이 PC 가 15분마다 구글 캘린더에 연결합니다.",
@@ -618,7 +619,9 @@ mod tests {
             crate::ui_text::text_in("native.agenda.source_google", pcdeck_core::i18n::Lang::Ko),
             crate::ui_text::text_in("native.agenda.source_pcdeck", pcdeck_core::i18n::Lang::Ko),
         ] {
-            assert!(s4.contains(w), "03 [R7 S4 화면] 줄에 없음: {w}");
+            if let Some(s4) = s4 {
+                assert!(s4.contains(w), "03 [R7 S4 화면] 줄에 없음: {w}");
+            }
             assert!(on_screen(w) || html.contains(w) || js.contains(w) || w.len() < 12 || w == pcdeck_core::i18n::ko(crate::dashboard::bridge::CALENDAR_UNAVAILABLE_KEY), "화면(문구 표)에 없음: {w}");
         }
         assert!(card.contains("data-t=\"dash.calendar.hint_address\""));
@@ -642,8 +645,9 @@ mod tests {
         assert_eq!(card.matches("aria-pressed=").count(), 6, "기간·항목 단추 6개는 눌림 상태 단추");
         assert!(card.contains("<svg id=\"hist-svg\"") && card.contains("role=\"img\""));
         let js = text("/history.js");
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap();
-        let s7 = doc.split("**R7 S7 구현(2026-11-19, 코어+앱)**").nth(1).unwrap().lines().next().unwrap();
+        // 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 None — 03 원문 대조만 건너뛰고 화면 쪽 단언은 그대로 돈다
+        let doc = crate::design_docs::read("docs/plan/03-features.md");
+        let s7 = doc.as_deref().map(|d| d.split("**R7 S7 구현(2026-11-19, 코어+앱)**").nth(1).unwrap().lines().next().unwrap());
         for w in [
             "나의 기록", "24시간", "7일", "30일", "메모리", "디스크", "CPU", "커밋 차지 비율(%)", "디스크 여유(GB)", "CPU 사용률(%)", "최저", "평균", "최고",
             "표본", "기록 없음 구간", "끊김 표시", "아직 기록이 없습니다 — 측정이 쌓이면(표본 간격 기본 60초) 그래프가 보입니다.",
@@ -653,7 +657,9 @@ mod tests {
             "지난 24시간·7일·30일 동안의 메모리·디스크·CPU 추이입니다. 선이 끊긴 곳은 기록이 없는 구간입니다(그 사이 값을 지어내지 않습니다). 기록은 이 PC 에만 있고 30일까지 보관합니다.",
             "선택한 기간의 측정 기록과 이벤트 기록을 CSV 파일(UTF-8)로 저장합니다. 파일 경로·프로그램 이름·메모·모드 이름은 넣지 않습니다. 어디에도 자동으로 보내지 않습니다.",
         ] {
-            assert!(s7.contains(w.trim_end()), "03 [R7 S7] 줄에 없음: {w}");
+            if let Some(s7) = s7 {
+                assert!(s7.contains(w.trim_end()), "03 [R7 S7] 줄에 없음: {w}");
+            }
             assert!(on_screen(w) || card.contains(w) || js.contains(w), "화면(문구 표)에 없음: {w}");
         }
         // 코어가 보내는 오류 문구·대화상자 문구도 03 원문
@@ -661,7 +667,9 @@ mod tests {
             core_text::UNAVAILABLE, core_text::DIALOG_BUSY, core_text::INSIDE_DATA_FOLDER, core_text::WRITE_FAILED, core_text::READ_FAILED,
             "기록 CSV 저장", "CSV 파일 (*.csv)", pcdeck_core::history::MASKED_MODE_NAME,
         ] {
-            assert!(s7.contains(w), "03 [R7 S7] 줄에 없음: {w}");
+            if let Some(s7) = s7 {
+                assert!(s7.contains(w), "03 [R7 S7] 줄에 없음: {w}");
+            }
         }
         // 명령은 계약 둘뿐, 둘 다 쓰고, 내보내기 인자는 기간 하나
         let mut sent = Vec::new();
@@ -701,23 +709,30 @@ mod tests {
         assert!(html.contains("<script src=\"summary.js\"></script>"));
         assert!(!html.contains("sum-dialog") && !html.contains("<dialog"), "대화상자는 정적 HTML 에 없다 — 열 때만 만든다");
         let js = text("/summary.js");
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).unwrap();
-        let s2 = doc.split("**R6 S2 구현(2026-11-20, 코어+앱)**").nth(1).unwrap().lines().next().unwrap();
+        // 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 None — 03 원문 대조만 건너뛰고 화면 쪽 단언은 그대로 돈다
+        let doc = crate::design_docs::read("docs/plan/03-features.md");
+        let s2 = doc.as_deref().map(|d| d.split("**R6 S2 구현(2026-11-20, 코어+앱)**").nth(1).unwrap().lines().next().unwrap());
         for w in [
             "요약 내보내기", "별칭", "실명을 넣지 마세요", "저장될 내용 전체", "내용을 만드는 중…", "저장", "닫기", "저장 위치를 고르는 중…", "저장했습니다: ",
             "저장을 취소했습니다", "미리보기가 만료되어 다시 만들었습니다. 내용을 확인한 뒤 저장하세요", "요약을 만들지 못했습니다",
             "개수와 합계만 담은 요약 파일(JSON)을 저장합니다. 저장하기 전에 내용 전체를 먼저 보여 줍니다. 어디에도 자동으로 보내지 않습니다.",
         ] {
-            assert!(s2.contains(w.trim_end()), "03 [R6 S2] 줄에 없음: {w}");
+            if let Some(s2) = s2 {
+                assert!(s2.contains(w.trim_end()), "03 [R6 S2] 줄에 없음: {w}");
+            }
             assert!(on_screen(w) || card.contains(w) || js.contains(w), "화면(문구 표)에 없음: {w}");
         }
         // F-17.3 의 미리보기 안내문(03 이 원본)과 화면의 글자가 같다
         let notice = "이 파일에는 개수와 합계만 들어 있습니다. 경로·프로그램 이름·메모는 들어 있지 않습니다. 어디에도 자동으로 보내지 않습니다.";
-        assert!(doc.contains(&format!("\"{notice}\"")), "03 F-17.3 의 안내문");
+        if let Some(doc) = &doc {
+            assert!(doc.contains(&format!("\"{notice}\"")), "03 F-17.3 의 안내문");
+        }
         assert_eq!(ko("dash.summary.notice"), notice, "화면(문구 표)의 미리보기 안내문");
         // 코어가 03 줄과 같은 오류·대화상자 문구를 쓴다(코어 쪽 대조는 tests/summary_export.rs — 여기서는 같은 글자가 화면 계약에 없음을 확인)
         for w in [pcdeck_core::ipc::summary::text::ALIAS_RULE, pcdeck_core::ipc::summary::text::TOKEN_GONE] {
-            assert!(s2.contains(w), "03 [R6 S2] 줄에 없음: {w}");
+            if let Some(s2) = s2 {
+                assert!(s2.contains(w), "03 [R6 S2] 줄에 없음: {w}");
+            }
             assert!(!js.contains(w), "본체가 주는 오류 문구를 JS 에 다시 적지 않는다: {w}");
         }
         // 명령은 계약 둘뿐, 둘 다 쓰고, 내보내기에는 토큰만(내용·경로 없음), 미리보기에는 별칭만
@@ -739,7 +754,9 @@ mod tests {
         let label_at = js.find("h('label', { class: 'sum-field'").unwrap();
         let hint_at = js.find("h('p', { class: 'hint sum-alias-hint'").unwrap();
         assert!(label_at < hint_at && !js[label_at..hint_at].contains("h('pre'"), "별칭 칸 → 실명 안내 순서");
-        assert!(doc.contains("별칭 입력창 아래에 \"실명을 넣지 마세요\" 안내를 둔다"));
+        if let Some(doc) = &doc {
+            assert!(doc.contains("별칭 입력창 아래에 \"실명을 넣지 마세요\" 안내를 둔다"));
+        }
         // 대화상자: 닫을 때 DOM 에서 뺀다(머리 설명 글은 함정 이름을 말하므로 뺀다), 덮개 흉내 없음
         let code = js.splitn(2, "*/").nth(1).expect("머리 설명 글 뒤의 코드");
         assert!(code.contains("removeChild(dlg)") && code.contains("showModal()"));

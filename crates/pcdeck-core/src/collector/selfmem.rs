@@ -10,6 +10,7 @@
 //! - 자식 = `th32ParentProcessID` 가 멤버인 프로세스. 부모 번호가 재사용돼 자식의 생성 시각이 부모보다
 //!   이르면 부모 관계를 버린다.
 //! - 부모가 먼저 끝나 고아가 된 이전 멤버(웹뷰 잔여 프로세스)는 같은 번호·같은 생성 시각이면 계속 센다.
+//!   그때 생성 시각을 못 읽은 이전 멤버는 번호만으로 이어받지 않는다(번호 재사용 시 남의 트리를 셀 수 있다).
 
 use super::cpu;
 use super::cpu_track::{CpuTracker, percent_of_all_cpus};
@@ -69,7 +70,9 @@ pub fn tree_members(
         if pid == root_pid || !present.contains(&pid) {
             continue;
         }
-        if old_created.is_none() || created(pid, created_of) == old_created {
+        // 생성 시각을 몰랐던 이전 멤버는 번호만으로 이어받지 않는다 — 번호가 재사용됐으면 남의 트리를 센다.
+        // 정말 우리 자식이면 아래 부모 관계로 다시 들어온다(고아면 이번 표본에서 빠진다 — 덜 세는 쪽이 안전).
+        if old_created.is_some() && created(pid, created_of) == old_created {
             queue.push(pid);
         }
     }
@@ -314,6 +317,24 @@ mod tests {
         // 같은 번호를 다른 프로세스가 받았다(생성 시각이 다름) -> 제외
         let m = tree_members(100, &procs, &known, &mut |pid| if pid == 101 { Some(9_999) } else { Some(7_000) });
         assert_eq!(pids(&m), vec![100]);
+    }
+
+    #[test]
+    fn orphan_with_unknown_creation_time_is_not_carried_over_by_number_alone() {
+        // 101 은 지난 표본에서 생성 시각을 못 읽은 멤버(None). 그 번호를 지금은 남의 프로세스(부모 999)가
+        // 쓰고 있을 수 있다 -> 번호만으로 이어받지 않는다(그 자식 103 도 들어오지 않는다).
+        let procs = [p(100, 1), p(101, 999), p(103, 101)];
+        let mut known = HashMap::new();
+        known.insert(101, None);
+        let m = tree_members(100, &procs, &known, &mut |pid| if pid == 101 { Some(9_999) } else { Some(7_000) });
+        assert_eq!(pids(&m), vec![100]);
+        // 지금 생성 시각도 못 읽으면(None == None) 역시 이어받지 않는다
+        let m = tree_members(100, &procs, &known, &mut |_| None);
+        assert_eq!(pids(&m), vec![100]);
+        // 현재 멤버의 자식이면 부모 관계로 다시 들어온다
+        let procs = [p(100, 1), p(101, 100)];
+        let m = tree_members(100, &procs, &known, &mut |_| None);
+        assert_eq!(pids(&m), vec![100, 101]);
     }
 
     #[test]

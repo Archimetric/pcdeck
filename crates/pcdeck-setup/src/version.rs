@@ -1,41 +1,13 @@
-//! 버전 `x.y.z` — 모양은 업데이트 목록과 같은 규칙(SPEC-R6 §4.2 ③): `^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){2}$`,
-//! 비교 = 세 정수 사전식.
+//! 버전 `x.y.z` — 업데이트 목록 쪽 규칙(SPEC-R6 §4.2 ③)과 **같은 파일 한 벌**을 쓴다(R-045): 코어 `update/version.rs` 를 `#[path]` 로
+//! 끼워 넣는다. 설치기는 코어 크레이트에 기대지 않으므로(Cargo.toml 머리말) 크레이트 의존 대신 파일을 같이 쓴다 — 앱이 받은 버전과 설치기
+//! 판정(`/update <버전>` 인자·설치 목록·제거 항목 `DisplayVersion`)이 같은 규칙에서 갈라질 수 없다. 코어 파일은 std 만 쓴다.
 
-use std::fmt;
+#[path = "../../pcdeck-core/src/update/version.rs"]
+mod shared;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Version(pub u16, pub u16, pub u16);
+pub use shared::Version;
 
-impl Version {
-    pub fn parse(s: &str) -> Option<Version> {
-        let mut parts = s.split('.');
-        let a = part(parts.next()?)?;
-        let b = part(parts.next()?)?;
-        let c = part(parts.next()?)?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Version(a, b, c))
-    }
-}
-
-/// `0` 또는 `[1-9][0-9]{0,3}`.
-fn part(p: &str) -> Option<u16> {
-    let b = p.as_bytes();
-    let ok = match b {
-        [b'0'] => true,
-        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.len() <= 3 && rest.iter().all(u8::is_ascii_digit),
-        [] => false,
-    };
-    if ok { p.parse().ok() } else { None }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
-    }
-}
-
+/// 설치기 쪽에서 더 보던 사례(코어 파일 안 시험은 위 `shared::tests` 로 함께 돈다).
 #[cfg(test)]
 mod tests {
     use super::*;

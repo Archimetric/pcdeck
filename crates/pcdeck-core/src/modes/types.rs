@@ -124,11 +124,6 @@ impl ItemType {
 }
 
 impl RunState {
-    /// 적용·되돌리기가 **진행 중**인 상태 (I6 — 한 시점에 하나).
-    pub fn is_in_progress(self) -> bool {
-        matches!(self, RunState::Applying | RunState::Reverting)
-    }
-
     /// 같은 모드의 새 적용을 막는 상태 (F-02.15 — 기존 run 을 돌려준다).
     pub fn blocks_same_preset(self) -> bool {
         matches!(self, RunState::Applying | RunState::Active)

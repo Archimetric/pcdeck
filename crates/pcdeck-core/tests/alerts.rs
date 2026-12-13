@@ -238,6 +238,92 @@ fn engine_resumes_from_db() {
     assert_eq!(rows(db.conn(), "pressure_commit").len(), 1, "쿨다운도 DB 기준으로 이어짐");
 }
 
+/// R-045 #8: 미룬 행이 꺼짐 구간으로 끝나면 DB 에도 "추적 끝" 이 남아, 다시 시작해도 끝난 알림이 되살아나지 않는다.
+/// 상태 글자는 `snoozed` 그대로(03 §4.4 그림), `expires_at_ms` = 끝난 시각, `snoozed_until_ms` = 비움.
+#[test]
+fn snoozed_alert_cleared_then_restart_does_not_resurrect() {
+    let home = common::test_home("snooze-clear-restart");
+    let db = pcdeck_core::db::Database::open(&home, "t", 1_000).unwrap();
+    let conn = db.conn();
+    let id = {
+        let mut e = AlertEngine::load(conn).unwrap();
+        assert_eq!(shows(&segment(&mut e, conn, 9_000, 0, 60)), vec![60]);
+        let id = rows(conn, "pressure_commit")[0].0;
+        assert!(e.snooze(conn, id, 61_000).is_some());
+        // 미룬 동안 50% (꺼짐) -> 추적 끝
+        let ev = e.observe(conn, &at_bp(5_000), 65_000);
+        assert!(matches!(ev.as_slice(), [AlertEvent::Closed { reason: CloseReason::Expired, .. }]), "{ev:?}");
+        assert_eq!(e.write_failures, 0);
+        id
+    };
+    let (state, _, expires_at, until) = store::row_state(conn, id).unwrap().unwrap();
+    assert_eq!((state.as_str(), expires_at, until), ("snoozed", Some(65_000), None), "상태는 snoozed, 추적 끝 표시");
+
+    // 다시 시작 -> 80%(유지 띠), 미룬 시각이 지난 뒤: 끝난 알림을 다시 띄우지 않는다
+    let mut e = AlertEngine::load(conn).unwrap();
+    let s = e.state(RuleKey::PressureCommit);
+    assert!(s.open.is_none(), "끝난 미룬 행은 이어받지 않는다");
+    assert!(s.armed, "무장 상태로 시작");
+    assert!(!e.has_blocks(3_700_000));
+    assert!(e.observe(conn, &at_bp(8_000), 3_700_000).is_empty(), "되살아난 말풍선 없음");
+    // 새 켜짐 구간(첫 행 쿨다운 밖)은 새 행을 만든다
+    assert_eq!(shows(&segment(&mut e, conn, 9_000, 3_705, 3_765)), vec![3_765]);
+    let r = rows(conn, "pressure_commit");
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[1].1, "open");
+
+    // disk_low: 끝난 미룬 행이 다시 시작 뒤 디스크 칩을 강제하지 않는다
+    let disk = |free: i64| Input { commit_used_bytes: 1, commit_limit_bytes: 10, disk_free_bytes: Some(free), disk_total_bytes: Some(100 * BYTES_PER_GB) };
+    let mut e = AlertEngine::load(conn).unwrap();
+    // (같은 표본에서 커밋 1/10 = 꺼짐 → 열린 압박 행은 만료 — 디스크 말풍선만 본다)
+    let ev = e.observe(conn, &disk(1), 4_000_000);
+    assert!(ev.iter().any(|x| matches!(x, AlertEvent::Show { rule: RuleKey::DiskLow, reminder: false, .. })), "{ev:?}");
+    let did = rows(conn, "disk_low")[0].0;
+    assert!(e.snooze(conn, did, 4_001_000).is_some());
+    e.observe(conn, &disk(50 * BYTES_PER_GB), 4_005_000);
+    let e = AlertEngine::load(conn).unwrap();
+    assert!(!e.disk_chip_forced(), "끝난 디스크 알림이 칩을 강제하지 않는다");
+    assert!(e.state(RuleKey::DiskLow).open.is_none());
+}
+
+/// R-045 #8 후속: 이 수정 전 판은 끝난 미룬 행을 `snoozed`·`expires_at_ms` 비움으로 남겼다 — 그런 옛 행이 여러 개 쌓인 DB 에서
+/// 규칙의 가장 최근 행이 끝났으면, 그보다 오래된 미룬 행으로 거슬러 올라가 되살리지 않는다(가장 최근 행만 본다).
+#[test]
+fn ended_newest_row_does_not_fall_back_to_older_snoozed_rows() {
+    use pcdeck_core::alerts::{DISK_LOW, PRESSURE_COMMIT};
+
+    let db = common::open_test_db("snooze-old-rows");
+    let conn = db.conn();
+    // 옛 판이 남긴 미룬 행 둘(추적 끝 표시 없음) + 가장 최근 행(끝남)
+    let a0 = store::insert_open(conn, &PRESSURE_COMMIT, 1_000).unwrap();
+    assert!(store::snooze(conn, a0, 2_000).unwrap());
+    conn.execute("UPDATE alerts SET snoozed_until_ms = NULL WHERE id = ?1", [a0]).unwrap();
+    let a1 = store::insert_open(conn, &PRESSURE_COMMIT, 10_000).unwrap();
+    assert!(store::snooze(conn, a1, 11_000).unwrap());
+    conn.execute("UPDATE alerts SET snoozed_until_ms = NULL WHERE id = ?1", [a1]).unwrap();
+    let a2 = store::insert_open(conn, &PRESSURE_COMMIT, 20_000).unwrap();
+    assert!(store::snooze(conn, a2, 21_000).unwrap());
+    assert!(store::end_snoozed(conn, a2, 22_000).unwrap());
+    // disk_low: 가장 최근 행은 expired, 그 앞의 열린 행(옛 쓰기 실패로 남은 것)을 되살리지 않는다
+    let d0 = store::insert_open(conn, &DISK_LOW, 1_000).unwrap();
+    let d1 = store::insert_open(conn, &DISK_LOW, 5_000).unwrap();
+    assert!(store::expire(conn, d1, 6_000).unwrap());
+
+    let e = AlertEngine::load(conn).unwrap();
+    assert!(e.state(RuleKey::PressureCommit).open.is_none(), "가장 최근 행이 끝났으면 옛 미룬 행을 이어받지 않는다");
+    assert!(e.state(RuleKey::PressureCommit).armed);
+    assert!(e.state(RuleKey::DiskLow).open.is_none(), "가장 최근 행이 만료면 더 오래된 열린 행 {d0} 을 이어받지 않는다");
+    assert!(!e.disk_chip_forced());
+    assert_eq!(e.open_count(), 0);
+
+    // 가장 최근 행이 아직 미룬 중(추적 끝 표시 없음)이면 그대로 이어받는다
+    let a3 = store::insert_open(conn, &PRESSURE_COMMIT, 30_000).unwrap();
+    assert!(store::snooze(conn, a3, 31_000).unwrap());
+    let e = AlertEngine::load(conn).unwrap();
+    let open = e.state(RuleKey::PressureCommit).open.as_ref().expect("미룬 중인 최근 행");
+    assert_eq!((open.id, open.snoozed, open.snoozed_until_ms), (a3, true, Some(31_000)));
+}
+
 // ---- SPEC-R13 D-3: 새 행은 문구 키 + 인자(JSON) 로 저장하고, 보일 때 그 언어로 푼다. 옛 행(한국어 글자)은 그대로 ----
 
 #[test]

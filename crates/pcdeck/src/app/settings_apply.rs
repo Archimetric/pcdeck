@@ -4,7 +4,7 @@
 
 use super::main_window::WM_APP_SETTINGS;
 use super::view::refresh;
-use super::{App, CaptureState, log, post_main, with};
+use super::{App, log, post_main, with};
 use crate::notify::flow::close_bubble;
 use crate::win::{self, Affinity};
 use pcdeck_core::model::{CapabilityStatus, ProbeResult};
@@ -21,12 +21,6 @@ pub fn notify_settings_changed() {
 pub fn capture_exclude_for_new_window(hwnd: HWND) -> Affinity {
     let want = with(|a| a.settings.capture_exclude).unwrap_or(true);
     win::apply_capture_exclude(hwnd, want)
-}
-
-/// R1-T5 진단 화면용: 캡처 제외 실제 적용 상태.
-#[allow(dead_code)] // R1-T4·T5 연결 지점 (links.rs 머리말)
-pub fn capture_status() -> Option<CaptureState> {
-    with(|a| a.capture)
 }
 
 impl App {

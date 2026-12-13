@@ -14,6 +14,7 @@
 //!   사용자가 풀 수 있으므로 쓰지 않는다). `CRYPTPROTECT_UI_FORBIDDEN` = UI 가 필요하면 실패. 결과 `pbData` 는 `LocalFree`.
 //!   MAC 이 붙어 변조된 덩어리는 풀리지 않는다. `pPromptStruct` 는 2027-04 에 제거 예정 — NULL 로 둔다.
 //! - `CryptUnprotectData`: 같은 `pOptionalEntropy` 를 줘야 풀린다. 결과는 `LocalFree`, 민감 데이터는 다 쓴 뒤 지운다.
+//!   두 호출은 `crate::dpapi` 한 곳에 있다(감싸기·풀기·출력 버퍼 지우기 규칙 하나 — 달력 주소·기기 열쇠와 같이 쓴다).
 //! - `BCryptGenRandom(NULL, …, BCRYPT_USE_SYSTEM_PREFERRED_RNG)`: 알고리즘 핸들 없이 시스템 기본 난수 생성기.
 //! - 파일 ACL: SDDL `D:P(A;;FA;;;<사용자>)(A;;FA;;;SY)` — `P` = 보호(상속 끊음). `CreateFileW` 가 이미 있는 파일을 열 때는
 //!   보안 속성을 무시하므로("CreateFile ignores the lpSecurityDescriptor member when opening an existing file") 쓰기 전에
@@ -23,14 +24,10 @@
 //! 1곳 정적 검사 유지). 토큰은 **없거나 풀리지 않을 때만** 한 번 쓴다(원자적 교체 없음 — `runfiles` 머리말).
 
 use super::receiver::runfiles;
-use super::receiver::sec::{self, wipe, win32_of};
+use super::receiver::sec::{self, wipe};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
-use windows::Win32::Security::Cryptography::{
-    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
-    CryptUnprotectData,
-};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 
 /// 토큰 길이(바이트).
 pub const TOKEN_LEN: usize = 32;
@@ -128,22 +125,7 @@ impl InstallToken {
 
     /// DPAPI(현재 사용자 범위)로 감싼 덩어리.
     pub fn protect(&self) -> Result<Vec<u8>, TokenError> {
-        let input = CRYPT_INTEGER_BLOB { cbData: TOKEN_LEN as u32, pbData: self.bytes.as_ptr().cast_mut() };
-        let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-        let mut out = CRYPT_INTEGER_BLOB::default();
-        // SAFETY: 입력·엔트로피는 함수 동안 살아 있는 읽기 전용 버퍼(함수가 쓰지 않는다), 설명·프롬프트 없음,
-        // out 은 출력 자리(LocalFree 로 푼다).
-        unsafe {
-            CryptProtectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
-        }
-        .map_err(|e| TokenError::Protect(win32_of(&e)))?;
-        // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼.
-        let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-        // SAFETY: CryptProtectData 가 준 버퍼를 한 번 푼다.
-        unsafe {
-            let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-        }
-        Ok(blob)
+        crate::dpapi::protect(&self.bytes, ENTROPY).map_err(TokenError::Protect)
     }
 
     /// 감싼 덩어리를 푼다. 변조·다른 사용자·다른 엔트로피면 오류.
@@ -151,27 +133,15 @@ impl InstallToken {
         if blob.is_empty() || blob.len() as u64 > TOKEN_FILE_MAX {
             return Err(TokenError::Unprotect(0));
         }
-        let input = CRYPT_INTEGER_BLOB { cbData: blob.len() as u32, pbData: blob.as_ptr().cast_mut() };
-        let entropy = CRYPT_INTEGER_BLOB { cbData: ENTROPY.len() as u32, pbData: ENTROPY.as_ptr().cast_mut() };
-        let mut out = CRYPT_INTEGER_BLOB::default();
-        // SAFETY: 위와 같음. 설명 문자열은 받지 않는다(None).
-        unsafe { CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-            .map_err(|e| TokenError::Unprotect(win32_of(&e)))?;
-        // SAFETY: 성공했으므로 out.pbData 는 cbData 바이트의 LocalAlloc 버퍼 — 읽은 뒤 지우고 푼다.
-        let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
-        let result = if plain.len() == TOKEN_LEN {
+        crate::dpapi::unprotect_with(blob, ENTROPY, |plain| {
+            if plain.len() != TOKEN_LEN {
+                return Err(TokenError::BadLength);
+            }
             let mut bytes = [0u8; TOKEN_LEN];
             bytes.copy_from_slice(plain);
             Ok(InstallToken { bytes })
-        } else {
-            Err(TokenError::BadLength)
-        };
-        wipe(plain);
-        // SAFETY: CryptUnprotectData 가 준 버퍼를 한 번 푼다.
-        unsafe {
-            let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-        }
-        result
+        })
+        .map_err(TokenError::Unprotect)?
     }
 }
 

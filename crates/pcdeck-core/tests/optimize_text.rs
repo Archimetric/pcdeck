@@ -3,9 +3,12 @@
 
 use pcdeck_core::modes::optimize::text;
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 /// 03 에 큰따옴표로 인용된 문구 그대로 있는가.
@@ -15,7 +18,7 @@ fn quoted(d: &str, s: &str) -> bool {
 
 #[test]
 fn every_optimize_phrase_is_quoted_verbatim_in_03() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     for (name, s) in [
         ("TRIM_TITLE (F-18.1 ①)", text::TRIM_TITLE),
         ("CLOSE_TITLE (F-18.1 ②)", text::CLOSE_TITLE),
@@ -33,7 +36,7 @@ fn every_optimize_phrase_is_quoted_verbatim_in_03() {
 /// F-18.4: 03 원문에서 굵게 표시(`**`)만 뺀 글자와 같다. 굵게 표시된 부분은 강조 상수와 같다.
 #[test]
 fn trim_notice_matches_f_18_4_letter_for_letter() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = d.lines().find(|l| l.starts_with("- **F-18.4**")).expect("F-18.4 줄");
     let start = line.find("그대로 둔다: \"").expect("인용 시작") + "그대로 둔다: \"".len();
     let quoted = &line[start..line.rfind('"').expect("인용 끝")];
@@ -47,5 +50,6 @@ fn trim_notice_matches_f_18_4_letter_for_letter() {
 fn core_only_phrases_are_not_claimed_as_03_text() {
     let s = text::trim_blocked_by_mode("수업");
     assert!(s.starts_with("[수업] 모드가 켜져 있는 동안에는 ① 을 쓸 수 없습니다"));
-    assert!(!quoted(&doc(), &s));
+    let Some(d) = doc() else { return };
+    assert!(!quoted(&d, &s));
 }

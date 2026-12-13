@@ -5,12 +5,13 @@
 //! 검사 규칙 — **하나라도 어기면 목록 전체를 거부**하고(부르는 쪽은 아무것도 지우지 않는다):
 //! - 16 KiB 이하, UTF-8, BOM 없음, JSON 하나(뒤에 다른 글자 없음), 중첩 깊이 8 이하, 중복 키 없음, 알려진 키만.
 //! - `format` = 정수 1. `version` = [`Version`] 모양. `size` = 0 이상 2^53 미만 정수(지수·소수·부호 없음).
-//! - `files[].name` 은 [`FILE_NAMES`](일곱 — 실행 파일 셋·목록 자신·문서 셋) 중 하나와 **대소문자 무시로 같을 때만**(`..\x`·`C:\x`·
+//! - `files[].name` 은 [`FILE_NAMES`](여덟 — 실행 파일 셋·목록 자신·문서 셋·`LICENSE.txt`) 중 하나와 **대소문자 무시로 같을 때만**(`..\x`·`C:\x`·
 //!   `a:b`·`x/y` 는 그 중 어느 것과도 같지 않으므로 거부된다). 같은 이름 두 번 = 거부. `sha256` = 소문자 16진 64글자.
 //! - `pending_old[]` 는 그 이름들의 `.<이름>.pcdeck-old` 만(대소문자 무시), 중복 거부.
 //!
-//! 문서 셋은 R13 T-B5 에서 더했다 — 옛 설치(실행 파일 셋 + 목록)의 목록도 그대로 읽힌다(없는 이름은 목록에 없을 뿐). 거꾸로 새 목록을
-//! 옛 설치기가 읽으면 모르는 이름이라 거부하지만, 설치 폴더의 설치기와 목록은 늘 같은 설치에서 함께 바뀐다.
+//! 문서 셋은 R13 T-B5 에서, `LICENSE.txt` 는 R-044 에서 더했다 — 옛 설치(실행 파일 셋 + 목록, 또는 거기에 문서 셋까지)의 목록도 그대로
+//! 읽힌다(없는 이름은 목록에 없을 뿐이고, 목록에 없는 파일은 제거 때 건드리지 않는다). 거꾸로 새 목록을 옛 설치기가 읽으면 모르는 이름이라
+//! 거부하지만, 설치 폴더의 설치기와 목록은 늘 같은 설치에서 함께 바뀐다.
 //!
 //! 이 모듈은 파일을 열지 않는다(바이트만 받는다) — 파일 열기는 `fsops`.
 
@@ -18,10 +19,18 @@ use crate::sha256::is_hex64;
 use crate::version::Version;
 
 pub const MANIFEST_NAME: &str = "install-manifest.json";
-/// 설치 폴더에 넣는 파일 이름(SPEC-R6 §1 의 넷 + R13 T-B5 가 더한 면책·개인정보·이용 조건 문서 셋 — `docs::NAMES` 와 같다, 시험이 대조).
-/// 이 밖의 이름은 만들지도 지우지도 않는다. 앞 넷 = 실행 파일 셋 + 설치 목록 자신.
-pub const FILE_NAMES: [&str; 7] =
-    ["pcdeck.exe", "pcdeck-hook.exe", "pcdeck-setup.exe", MANIFEST_NAME, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"];
+/// 설치 폴더에 넣는 파일 이름(SPEC-R6 §1 의 넷 + R13 T-B5 가 더한 면책·개인정보·이용 조건 문서 셋 + R-044 가 더한 `LICENSE.txt` — 뒤 넷은
+/// `docs::NAMES`·`docs::LICENSE_NAME` 과 같다, 시험이 대조). 이 밖의 이름은 만들지도 지우지도 않는다. 앞 넷 = 실행 파일 셋 + 설치 목록 자신.
+pub const FILE_NAMES: [&str; 8] = [
+    "pcdeck.exe",
+    "pcdeck-hook.exe",
+    "pcdeck-setup.exe",
+    MANIFEST_NAME,
+    "DISCLAIMER.txt",
+    "PRIVACY.txt",
+    "TERMS.txt",
+    "LICENSE.txt",
+];
 pub const MAX_BYTES: usize = 16 * 1024;
 const MAX_DEPTH: usize = 8;
 const MAX_SIZE: u64 = (1 << 53) - 1;
@@ -447,19 +456,59 @@ mod tests {
         }
     }
 
-    /// R13 T-B5: 문서 셋 이름은 받고(대소문자 무시, 정규 표기로), 그 밖의 문서 이름(.md·다른 문서)은 거부한다.
+    /// R13 T-B5 · R-044: 문서 셋과 `LICENSE.txt` 이름은 받고(대소문자 무시, 정규 표기로), 그 밖의 문서 이름(.md·다른 문서)은 거부한다.
     #[test]
-    fn accepts_the_three_document_names_only() {
-        for (given, canon) in [("DISCLAIMER.txt", "DISCLAIMER.txt"), ("privacy.TXT", "PRIVACY.txt"), ("Terms.txt", "TERMS.txt")] {
+    fn accepts_the_document_and_license_names_only() {
+        for (given, canon) in [
+            ("DISCLAIMER.txt", "DISCLAIMER.txt"),
+            ("privacy.TXT", "PRIVACY.txt"),
+            ("Terms.txt", "TERMS.txt"),
+            ("LICENSE.txt", "LICENSE.txt"),
+            ("license.TXT", "LICENSE.txt"),
+        ] {
             let m = parse(with_name(&format!("\"{given}\"")).as_bytes()).unwrap();
             assert_eq!(m.files[0].name, canon);
         }
-        for bad in ["DISCLAIMER.md", "QUESTIONS.txt", "F006-MATCH.md", "docs\\\\TERMS.txt", "TERMS.txt:ads", "README.txt"] {
+        for bad in [
+            "DISCLAIMER.md",
+            "QUESTIONS.txt",
+            "F006-MATCH.md",
+            "docs\\\\TERMS.txt",
+            "TERMS.txt:ads",
+            "README.txt",
+            "LICENSE",
+            "LICENSE.md",
+            "LICENSE.txt:ads",
+            "..\\\\LICENSE.txt",
+            "LICENSE.txt ",
+            "THIRD_PARTY_NOTICES.txt",
+        ] {
             assert_eq!(parse(with_name(&format!("\"{bad}\"")).as_bytes()), Err(ManifestError::BadName), "{bad}");
         }
         assert_eq!(canonical_old(".privacy.txt.pcdeck-old").as_deref(), Some(".PRIVACY.txt.pcdeck-old"));
+        assert_eq!(canonical_old(".license.txt.pcdeck-old").as_deref(), Some(".LICENSE.txt.pcdeck-old"));
+        assert_eq!(canonical_old(".LICENSE.pcdeck-old"), None);
         // 옛 설치(문서 없는 셋 + 목록)의 목록도 읽힌다
         assert!(parse(to_json(&sample()).as_bytes()).is_ok());
+    }
+
+    /// R-044: 옛 목록(파일 일곱 — `LICENSE.txt` 없음)을 새 설치기가 그대로 읽고, 다시 쓰면 같은 모양으로 돌아간다. 새 목록(여덟)도 왕복한다.
+    #[test]
+    fn old_seven_file_list_is_still_read() {
+        let seven = &FILE_NAMES[..7];
+        assert!(!seven.contains(&"LICENSE.txt"));
+        let mk = |names: &[&'static str]| Manifest {
+            version: Version(0, 1, 0),
+            files: names.iter().map(|n| Entry { name: *n, sha256: H.to_owned(), size: 3 }).collect(),
+            pending_old: vec![],
+        };
+        for names in [seven, &FILE_NAMES[..]] {
+            let m = mk(names);
+            let text = to_json(&m);
+            assert_eq!(parse(text.as_bytes()), Ok(m.clone()), "{} 개짜리 목록", names.len());
+            assert!(text.len() < MAX_BYTES / 4, "목록 크기 여유 {}", text.len());
+        }
+        assert_eq!(FILE_NAMES.len(), 8);
     }
 
     #[test]

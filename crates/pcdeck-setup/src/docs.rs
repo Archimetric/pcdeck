@@ -1,22 +1,30 @@
-//! 면책·개인정보·이용 조건 문서 (R-028 Q9 · SPEC-R13 D-15) — 설치기 안에 담긴 글자와, 설치 폴더에 풀 파일.
+//! 면책·개인정보·이용 조건 문서와 라이선스 원문 (R-028 Q9 · SPEC-R13 D-15 · R-044) — 설치기 안에 담긴 글자와, 설치 폴더에 풀 파일.
 //!
 //! 원본 = `docs/r13/legal/{DISCLAIMER,PRIVACY,TERMS}.{ko,en}.md` — **빌드 때 `include_str!` 로 그 파일을 그대로** 읽는다(사본을 두지
 //! 않으므로 문안이 바뀌면 다시 빌드할 뿐이다). `F006-MATCH.md`·`QUESTIONS.md` 는 내부용이라 담지 않는다. 설치기는 두 언어 판을 다 담고,
-//! **설치할 때의 언어**([`crate::lang::current`] — Windows 표시 언어) 판 세 문서만 설치 폴더에 푼다.
+//! **설치할 때의 언어**([`crate::lang::current`] — Windows 표시 언어) 판 세 문서만 설치 폴더에 푼다. 거기에 저장소 루트 `LICENSE`(GPL-3.0 원문)가
+//! 넷째 파일 `LICENSE.txt` 로 따라간다([`license_bytes`] — 마크다운이 아니라 변환하지 않는다).
 //!
 //! 두 가지 쓰임:
-//! - **설치 폴더 파일**: `DISCLAIMER.txt`·`PRIVACY.txt`·`TERMS.txt`(이름은 언어와 무관 — 설치 목록 `manifest::FILE_NAMES` 가 고정된 이름만
-//!   받는다). 확장자가 `.md` 가 아니라 `.txt` 인 이유: `.md` 는 Windows 에 기본 프로그램이 없는 PC 가 많아 열면 "어떤 앱으로 열까요?" 가 뜬다
-//!   — `.txt` 는 메모장이 연다. 내용은 원본 문장 그대로이되 **마크다운 표기는 뺀 일반 글**([`to_plain`] — 제목 기호·`**`·백틱·링크 주소 제거,
-//!   목록은 `• `), 줄 끝은 CRLF, 맨 앞에 UTF-8 BOM(옛 메모장도 UTF-8 로 읽게). 설치기가 만들고 제거 때 설치 목록 대조(SHA-256)로 지우는 파일이다.
-//!   보기 창도 같은 일반 글을 보인다. 원본 `.md` 는 수정하지 않는다(변환은 담을 때 실행 중에 한다 — 새 크레이트·빌드 단계 없음).
+//! - **설치 폴더 파일**: `DISCLAIMER.txt`·`PRIVACY.txt`·`TERMS.txt`·`LICENSE.txt`(이름은 언어와 무관 — 설치 목록 `manifest::FILE_NAMES` 가 고정된
+//!   이름만 받는다). 확장자가 `.md` 가 아니라 `.txt` 인 이유: `.md` 는 Windows 에 기본 프로그램이 없는 PC 가 많아 열면 "어떤 앱으로 열까요?" 가 뜬다
+//!   — `.txt` 는 메모장이 연다. 앞 셋의 내용은 원본 문장 그대로이되 **마크다운 표기는 뺀 일반 글**([`to_plain`] — 제목 기호·`**`·백틱·링크 주소 제거,
+//!   목록은 `• `), 줄 끝은 CRLF, 맨 앞에 UTF-8 BOM(옛 메모장도 UTF-8 로 읽게). `LICENSE.txt` 는 머리에 소스 위치 안내(설치 언어 판) 한 줄과 빈 줄을
+//!   두고 라이선스 원문을 **글자 그대로**(줄 끝만 CRLF) 잇는다. 설치기가 만들고 제거 때 설치 목록 대조(SHA-256)로 지우는 파일이다.
+//!   보기 창은 앞 셋의 같은 일반 글만 보인다(라이선스 원문은 설치 전 보기 창에 넣지 않는다). 원본 `.md` 는 수정하지 않는다(변환은 담을 때 실행 중에 한다 — 새 크레이트·빌드 단계 없음).
 //! - **설치 전 화면의 보기 창**(`docview.rs`): 설치 전에는 파일이 없으므로 같은 글자를 설치기 안의 읽기 전용 창으로 보여 준다(임시 폴더에
 //!   풀어 외부 프로그램으로 여는 길은 택하지 않았다 — 지울 수 없는 임시 파일이 남고, 설치 전에 디스크에 쓰지 않는다는 약속과 어긋난다).
 
 use crate::lang::Lang;
 
-/// 설치 폴더에 푸는 파일 이름 셋(설치 목록 `manifest::FILE_NAMES` 의 뒤 셋과 같아야 한다 — 시험이 대조).
+/// 설치 폴더에 푸는 마크다운 문서 셋의 파일 이름(설치 목록 `manifest::FILE_NAMES` 의 뒤에서 둘째까지의 셋과 같아야 한다 — 시험이 대조).
 pub const NAMES: [&str; 3] = ["DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"];
+
+/// 설치 폴더에 푸는 라이선스 파일 이름(설치 목록 `manifest::FILE_NAMES` 의 맨 뒤).
+pub const LICENSE_NAME: &str = "LICENSE.txt";
+
+/// 저장소 루트 `LICENSE`(GPL-3.0 원문) — 빌드 때 그 파일을 그대로 읽는다. 글자를 바꾸지 않는다.
+const LICENSE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE"));
 
 const KO: [&str; 3] = [
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/r13/legal/DISCLAIMER.ko.md")),
@@ -152,12 +160,24 @@ pub fn file_bytes(lang: Lang, i: usize) -> Vec<u8> {
     out
 }
 
-/// 설치 폴더에 풀 문서 셋 — (이름, 바이트).
-pub fn files(lang: Lang) -> Vec<(&'static str, Vec<u8>)> {
-    NAMES.iter().enumerate().map(|(i, n)| (*n, file_bytes(lang, i))).collect()
+/// 설치 폴더에 쓸 `LICENSE.txt` 바이트 — BOM + 소스 위치 안내(그 언어 판, 문구 표 `setup.license.note`) + 빈 줄 + 라이선스 원문. 줄 끝은 모두 CRLF.
+/// 원문은 마크다운이 아니라 [`to_plain`] 을 거치지 않는다(글자 그대로, 줄 끝만 바뀐다).
+pub fn license_bytes(lang: Lang) -> Vec<u8> {
+    let text = crlf(&format!("{}\n\n{}", crate::text::LICENSE_NOTE.in_lang(lang), LICENSE));
+    let mut out = Vec::with_capacity(BOM.len() + text.len());
+    out.extend_from_slice(&BOM);
+    out.extend_from_slice(text.as_bytes());
+    out
 }
 
-/// 보기 창에 보일 글자 — 세 문서를 구분선으로 이어 붙인 하나(CRLF).
+/// 설치 폴더에 풀 문서 넷 — (이름, 바이트). 마크다운 문서 셋 다음에 `LICENSE.txt`.
+pub fn files(lang: Lang) -> Vec<(&'static str, Vec<u8>)> {
+    let mut v: Vec<(&'static str, Vec<u8>)> = NAMES.iter().enumerate().map(|(i, n)| (*n, file_bytes(lang, i))).collect();
+    v.push((LICENSE_NAME, license_bytes(lang)));
+    v
+}
+
+/// 보기 창에 보일 글자 — 마크다운 문서 셋을 구분선으로 이어 붙인 하나(CRLF). 라이선스 원문은 넣지 않는다.
 pub fn viewer_text(lang: Lang) -> String {
     let rule = "\r\n\r\n================================================================\r\n\r\n";
     let parts: Vec<String> = (0..NAMES.len()).map(|i| crlf(plain(lang, i).trim_end())).collect();
@@ -185,9 +205,9 @@ mod tests {
     /// 내부용 문서(F006-MATCH·QUESTIONS)의 글자가 설치기에 새지 않는다.
     #[test]
     fn internal_documents_are_not_embedded() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/r13/legal/");
         for internal in ["F006-MATCH.md", "QUESTIONS.md"] {
-            let body = std::fs::read_to_string(format!("{dir}{internal}")).expect("내부 문서 읽기");
+            // 내부용 문서는 공개 소스 트리에 없다 — 내부 설계 문서 폴더가 없으면 건너뛰고, 있으면 반드시 읽힌다(`design_docs`)
+            let Some(body) = crate::design_docs::read(&format!("docs/r13/legal/{internal}")) else { return };
             let first = body.lines().find(|l| l.starts_with("# ")).expect("제목");
             for lang in [Lang::Ko, Lang::En] {
                 assert!(!viewer_text(lang).contains(first), "{internal} 제목이 보기 글자에 있다");
@@ -198,9 +218,59 @@ mod tests {
     #[test]
     fn names_match_the_manifest_list_and_are_plain() {
         let m = &crate::manifest::FILE_NAMES;
-        assert_eq!(&m[m.len() - 3..], &NAMES, "설치 목록의 뒤 셋 = 문서 이름");
-        for n in NAMES {
+        assert_eq!(&m[m.len() - 4..m.len() - 1], &NAMES, "설치 목록의 뒤 넷 중 앞 셋 = 문서 이름");
+        assert_eq!(m[m.len() - 1], LICENSE_NAME, "설치 목록의 맨 뒤 = 라이선스 파일 이름");
+        for n in NAMES.iter().copied().chain([LICENSE_NAME]) {
             assert!(n.ends_with(".txt") && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'), "{n}");
+        }
+        let written: Vec<&str> = files(Lang::En).iter().map(|(n, _)| *n).collect();
+        assert_eq!(written, ["DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", "LICENSE.txt"], "설치 폴더에 푸는 문서 = 넷, 이 순서");
+    }
+
+    /// `LICENSE.txt`: BOM 으로 시작하고, 소스 위치 안내(설치 언어 판) 뒤 빈 줄, 그다음 루트 `LICENSE` 의 모든 줄이 순서대로 — 글자 그대로. 홑 LF 가 없다(전부 CRLF).
+    #[test]
+    fn license_file_is_bom_notice_and_verbatim_gpl_in_crlf() {
+        let root = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE")).expect("루트 LICENSE 읽기");
+        assert_eq!(LICENSE, root, "담긴 글 = 디스크의 원본(사본 없음)");
+        for lang in [Lang::Ko, Lang::En] {
+            let b = license_bytes(lang);
+            assert_eq!(&b[..3], &BOM, "맨 앞 BOM");
+            let body = std::str::from_utf8(&b[3..]).expect("UTF-8");
+            assert!(!body.starts_with('\u{feff}'), "BOM 은 한 번만");
+            assert!(!body.as_bytes().windows(2).any(|w| w[1] == b'\n' && w[0] != b'\r'), "홑 LF 가 없다");
+            assert!(!body.as_bytes().windows(2).any(|w| w == b"\r\r") && !body.replace("\r\n", "").contains('\r'), "홑 CR 이 없다");
+            assert!(body.ends_with("\r\n"), "마지막 줄도 CRLF 로 끝난다");
+            assert!(body.contains("GNU GENERAL PUBLIC LICENSE") && body.contains("Version 3"));
+            // 머리: 안내 한 줄 + 빈 줄, 그다음 원문
+            let note = crate::text::LICENSE_NOTE.in_lang(lang);
+            assert!(body.starts_with(&format!("{note}\r\n\r\n")), "{lang:?}: 머리 안내 + 빈 줄");
+            // 원문의 모든 줄(줄 끝 제외)이 순서대로 — 머리 뒤에서부터 찾는다
+            let mut at = note.len();
+            for (n, line) in root.lines().enumerate() {
+                let want = format!("{line}\r\n");
+                let p = body[at..].find(&want).unwrap_or_else(|| panic!("{lang:?}: 원문 {}줄 {line:?} 가 순서대로 없다", n + 1));
+                assert_eq!(p, if n == 0 { 4 } else { 0 }, "{lang:?}: 원문 {}줄이 앞 줄 바로 뒤에 이어진다", n + 1);
+                at += p + want.len();
+            }
+            assert_eq!(at, body.len(), "원문 뒤에 덧붙인 글이 없다");
+        }
+    }
+
+    /// 두 언어 판은 머리 안내만 다르고 원문 부분은 같다. 안내에는 주소(URL)·계정 이름이 없다.
+    #[test]
+    fn license_notice_differs_by_language_and_has_no_address() {
+        let (ko, en) = (license_bytes(Lang::Ko), license_bytes(Lang::En));
+        assert_ne!(ko, en);
+        let tail = |b: &[u8]| {
+            let s = std::str::from_utf8(&b[3..]).unwrap();
+            s[s.find("\r\n\r\n").unwrap()..].to_owned()
+        };
+        assert_eq!(tail(&ko), tail(&en), "원문 부분은 언어와 무관하게 같다");
+        for lang in [Lang::Ko, Lang::En] {
+            let note = crate::text::LICENSE_NOTE.in_lang(lang);
+            for bad in ["http", "://", "www.", ".com", "github"] {
+                assert!(!note.to_ascii_lowercase().contains(bad), "{lang:?}: 안내에 {bad:?}");
+            }
         }
     }
 
@@ -318,6 +388,8 @@ mod tests {
                 let p = v[at..].find(title).unwrap_or_else(|| panic!("{title:?} 가 순서대로 없다"));
                 at += p + title.len();
             }
+            // 설치 전 보기 창에는 라이선스 원문을 넣지 않는다(R-044 범위 밖)
+            assert!(!v.contains("GNU GENERAL PUBLIC LICENSE") && !v.contains(crate::text::LICENSE_NOTE.in_lang(lang)), "{lang:?}: 보기 글자에 라이선스");
         }
     }
 }

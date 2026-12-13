@@ -40,7 +40,7 @@
 use super::fetch::{FetchError, Fetcher};
 use super::ics::{self, CalendarItem, NoZones, Parsed};
 use super::secret::{AddressFile, Loaded, StoreError};
-use super::tz::Zones;
+use super::tz::{self, Zones};
 use super::url::{self, Reject};
 use crate::home::DataHome;
 use crate::modes::schedule::{LocalDate, LocalDateTime};
@@ -442,7 +442,7 @@ impl CalendarHandle {
     /// 운영 시작: 실제 가져오기(WinHTTP)·시스템 시계·이 PC 시간대. `enabled` = 설정 `calendar_google_enabled`.
     /// `notify` 는 작업 스레드에서 불린다.
     pub fn start_system(home: &DataHome, enabled: bool, notify: impl Fn() + Send + Sync + 'static) -> Result<CalendarHandle, CalendarError> {
-        start(home, enabled, Box::new(super::fetch::SystemFetcher), Arc::new(SystemClock), None, ServiceOptions::default(), Arc::new(notify))
+        start(home, enabled, Box::new(super::fetch::SystemFetcher), Arc::new(SystemClock), ZoneSource::Host, ServiceOptions::default(), Arc::new(notify))
     }
 
     /// 시험 이음매(cargo 기능 `test-calendar` 에서만 — release 결과물에 없다): 가져오기·시계·현지 시간대·주기를 넣는다.
@@ -456,7 +456,22 @@ impl CalendarHandle {
         opts: ServiceOptions,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<CalendarHandle, CalendarError> {
-        start(home, enabled, fetcher, clock, Some(local_zone.to_owned()), opts, Arc::new(notify))
+        start(home, enabled, fetcher, clock, ZoneSource::Fixed(local_zone.to_owned()), opts, Arc::new(notify))
+    }
+
+    /// 시험 이음매(`test-calendar`): 현지 시간대를 묻는 함수를 넣는다 — 운영의 "이 PC 시간대 다시 읽기"(R-045 #9) 자리. 처음 열 때와
+    /// [`nudge`](Self::nudge)·[`resumed`](Self::resumed) 뒤에 부르고, 값이 바뀌었을 때만 변환기를 다시 연다.
+    #[cfg(feature = "test-calendar")]
+    pub fn start_injected_with_zone_source(
+        home: &DataHome,
+        enabled: bool,
+        fetcher: Box<dyn Fetcher>,
+        clock: Arc<dyn CalendarClock>,
+        zone_source: impl Fn() -> Option<String> + Send + Sync + 'static,
+        opts: ServiceOptions,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> Result<CalendarHandle, CalendarError> {
+        start(home, enabled, fetcher, clock, ZoneSource::Probe(Arc::new(zone_source)), opts, Arc::new(notify))
     }
 
     /// 지금 오늘 일정과 상태(복사본).
@@ -595,7 +610,8 @@ impl CalendarHandle {
         active
     }
 
-    /// 일정을 다시 보게 깨운다(시계·날짜가 바뀐 뒤). 요청은 기한이 됐을 때만.
+    /// 일정을 다시 보게 깨운다(시계·날짜·시간대가 바뀐 뒤 — 앱은 `WM_TIMECHANGE` 에서 부른다). 이 PC 시간대를 다시 읽어 바뀌었으면
+    /// 시간대 변환기를 새로 열고 오늘을 다시 계산한다(R-045 #9). 요청은 기한이 됐을 때만.
     pub fn nudge(&self) {
         let _ = self.tx.send(Msg::Nudge);
     }
@@ -651,7 +667,7 @@ fn start(
     enabled: bool,
     fetcher: Box<dyn Fetcher>,
     clock: Arc<dyn CalendarClock>,
-    local_zone: Option<String>,
+    zone_source: ZoneSource,
     opts: ServiceOptions,
     notify: Notify,
 ) -> Result<CalendarHandle, CalendarError> {
@@ -685,8 +701,10 @@ fn start(
         shared: shared.clone(),
         store: store.clone(),
         marker: marker.clone(),
-        local_zone,
+        zone_source,
         zones_tried: false,
+        zone_seen: None,
+        zones_stale: false,
         woke_at: None,
         wake_retry_used: false,
         clock: clock.clone(),
@@ -713,13 +731,41 @@ fn start(
     Ok(CalendarHandle { tx, shared, store, marker, clock, join: Some(join), done })
 }
 
+/// 현지 시간대를 어디서 얻는가.
+enum ZoneSource {
+    /// 주입한 고정 이름(시험) — 바뀌지 않는다
+    #[cfg(feature = "test-calendar")]
+    Fixed(String),
+    /// 이 PC 시간대(운영) — 처음은 ICU 기본 시간대, 깨울 때마다 OS 에 다시 묻는다([`tz::host_zone_id`])
+    Host,
+    /// 시험이 넣은 묻기 함수(`test-calendar`)
+    #[cfg(feature = "test-calendar")]
+    Probe(Arc<dyn Fn() -> Option<String> + Send + Sync>),
+}
+
+impl ZoneSource {
+    /// 지금 이 PC 의 시간대 이름(바뀜 감지용). 고정 이름은 묻지 않는다(`None` = 바뀜 판정 안 함).
+    fn probe(&self) -> Option<String> {
+        match self {
+            #[cfg(feature = "test-calendar")]
+            ZoneSource::Fixed(_) => None,
+            ZoneSource::Host => tz::host_zone_id(),
+            #[cfg(feature = "test-calendar")]
+            ZoneSource::Probe(f) => f(),
+        }
+    }
+}
+
 struct Worker {
     shared: Arc<Shared>,
     store: AddressFile,
     marker: Marker,
-    /// 주입한 현지 시간대(시험) — `None` 이면 이 PC 시간대
-    local_zone: Option<String>,
+    zone_source: ZoneSource,
     zones_tried: bool,
+    /// 변환기를 열 때 본 이 PC 시간대 이름(바뀜 비교 기준 — 같은 출처끼리 비교한다)
+    zone_seen: Option<String>,
+    /// 깨우기(`nudge`·절전 해제)를 받았다 — 다음 바퀴에 시간대가 바뀌었는지 한 번 묻는다
+    zones_stale: bool,
     /// 마지막 `nudge`(절전 해제 등) 시각(단조)
     woke_at: Option<u64>,
     wake_retry_used: bool,
@@ -746,10 +792,39 @@ impl Worker {
     fn ensure_zones(&mut self, zones: &mut Option<Zones>) {
         if zones.is_none() && !self.zones_tried {
             self.zones_tried = true;
-            *zones = match &self.local_zone {
-                Some(z) => Zones::open(z),
-                None => Zones::system(),
+            self.zones_stale = false;
+            *zones = match &self.zone_source {
+                #[cfg(feature = "test-calendar")]
+                ZoneSource::Fixed(z) => Zones::open(z),
+                // 비교 기준 = 실제로 연 시간대(ICU 기본 시간대가 OS 의 지금 값과 달라도 기준이 어긋나지 않게 — R-045 #9)
+                ZoneSource::Host => {
+                    let z = Zones::open_host(tz::host_zone_id().as_deref());
+                    self.zone_seen = z.as_ref().map(|z| z.local_zone().to_owned());
+                    z
+                }
+                #[cfg(feature = "test-calendar")]
+                ZoneSource::Probe(f) => {
+                    self.zone_seen = f();
+                    self.zone_seen.as_deref().and_then(Zones::open)
+                }
             };
+        }
+    }
+
+    /// 깨운 뒤(R-045 #9): 이 PC 시간대가 변환기를 열 때와 달라졌으면 새로 열고 오늘을 다시 계산하게 한다. 아직 열지 않았으면 할 일이
+    /// 없다(처음 열 때 지금 값으로 연다). 새 이름을 열지 못하면 지금 변환기를 그대로 둔다(다음 깨우기에서 다시 묻는다).
+    fn refresh_zones(&mut self, zones: &mut Option<Zones>) {
+        if !std::mem::take(&mut self.zones_stale) || !self.zones_tried {
+            return;
+        }
+        let Some(now_id) = self.zone_source.probe() else { return };
+        if self.zone_seen.as_deref() == Some(now_id.as_str()) {
+            return;
+        }
+        if let Some(z) = Zones::open(&now_id) {
+            *zones = Some(z);
+            self.zone_seen = Some(now_id);
+            self.computed_for = None;
         }
     }
 
@@ -779,6 +854,7 @@ impl Worker {
             }
             let now = self.clock.mono_ms();
             self.sync_config(now);
+            self.refresh_zones(&mut zones);
             if self.parsed.is_some() {
                 self.ensure_zones(&mut zones);
             }
@@ -814,8 +890,10 @@ impl Worker {
             Msg::Resumed => {
                 self.woke_at = Some(self.clock.mono_ms());
                 self.wake_retry_used = false;
+                self.zones_stale = true;
             }
-            Msg::Config | Msg::Nudge => {}
+            Msg::Nudge => self.zones_stale = true,
+            Msg::Config => {}
             Msg::Shutdown => return false,
         }
         true

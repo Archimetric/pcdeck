@@ -1,6 +1,6 @@
 //! 이동·복사의 **유일한 위치** (MASTERPLAN-R3 D-8, D-9 ②). 덮어쓰는 이동·복사는 없다.
 //!
-//! 공개 함수(이동·복사 2개)는 원장 행을 **먼저 커밋했다는 표** [`MoveTicket`] 을 받는다 — 표는
+//! 공개 함수(이동·복사 2개 + 이름 바꾸기 되돌리기·복원 확정 2개)는 원장 행을 **먼저 커밋했다는 표** [`MoveTicket`] 을 받는다 — 표는
 //! `quarantine/ledger.rs` 가 `moving` 행(격리) 또는 복원 의도(`note='restoring'` + `restore_path`)를 커밋한 뒤에만
 //! 만든다(F-03.8 ① "기록 먼저"). 표에 묶인 원본의 파일 ID 가 지금 원본과 다르면 거부한다(표 돌려쓰기·교체 반증).
 //!
@@ -18,7 +18,7 @@
 
 use super::read;
 use super::{FsError, attrs, open_no_follow, verbatim_path, verbatim_wide};
-use crate::storage::quarantine::ledger::MoveTicket;
+use crate::storage::quarantine::ledger::{Direction, MoveTicket};
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, CopyFileExW, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, FlushFileBuffers,
@@ -73,6 +73,44 @@ pub fn rename_moved(t: &MoveTicket) -> Result<RenameOutcome, FsError> {
         .map_err(|e| FsError::from_win("MoveFileExW", &e))?;
     let after = read::stat_no_follow(t.to())?;
     Ok(RenameOutcome { same_object: after.file_id == t.from_id() })
+}
+
+/// 덮어쓰지 않는 같은 볼륨 이름 바꾸기 하나(`MoveFileExW`, `MOVEFILE_COPY_ALLOWED`·덮어쓰기 플래그 없음 — 대상이 있거나
+/// 다른 볼륨이면 OS 가 거부한다).
+fn rename_no_replace(from: &Path, to: &Path) -> Result<(), FsError> {
+    let f = verbatim_wide(from)?;
+    let d = verbatim_wide(to)?;
+    // SAFETY: 두 경로 모두 NUL 로 끝나는 UTF-16.
+    unsafe { MoveFileExW(PCWSTR(f.as_ptr()), PCWSTR(d.as_ptr()), MOVEFILE_WRITE_THROUGH) }.map_err(|e| FsError::from_win("MoveFileExW", &e))
+}
+
+/// 격리 이름 바꾸기 되돌리기: [`rename_moved`] 로 보관함에 옮긴 것을 원래 자리로 다시 옮긴다(덮어쓰지 않음). 옮긴 뒤 격리본을
+/// 확인하지 못했을 때(해시 실패) 원본을 제자리에 두려고 쓴다. 원래 자리에 그사이 무엇이 생겼으면 OS 가 거부한다(그대로 둠).
+pub fn undo_rename(t: &MoveTicket) -> Result<(), FsError> {
+    if t.direction() != Direction::IntoVault {
+        return Err(FsError::Refused("direction"));
+    }
+    let info = read::stat_no_follow(t.to())?;
+    if info.is_name_surrogate() || info.is_directory != t.is_dir() {
+        return Err(FsError::Refused("source_changed"));
+    }
+    rename_no_replace(t.to(), t.from())
+}
+
+/// 다른 볼륨 복원 확정: 표의 대상(같은 폴더 안 임시 이름 — 해시로 확인된 복원본)을 최종 이름 `dest` 로 바꾼다(덮어쓰지 않음).
+/// `dest` 는 표의 대상과 같은 폴더여야 한다.
+pub fn rename_into_place(t: &MoveTicket, dest: &Path) -> Result<(), FsError> {
+    if t.direction() != Direction::OutOfVault {
+        return Err(FsError::Refused("direction"));
+    }
+    if dest.parent() != t.to().parent() {
+        return Err(FsError::Refused("not_same_folder"));
+    }
+    let info = read::stat_no_follow(t.to())?;
+    if info.is_name_surrogate() || info.is_directory != t.is_dir() {
+        return Err(FsError::Refused("target_changed"));
+    }
+    rename_no_replace(t.to(), dest)
 }
 
 /// 다른 볼륨(또는 시험 주입 "복사 방식"): 덮어쓰지 않는 복사. 파일이면 그 파일, 폴더면 트리 전체(빈 폴더 포함, 폴더 수정

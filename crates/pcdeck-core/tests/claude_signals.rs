@@ -145,6 +145,40 @@ fn hook_signal_facts_and_verdict_against_a_real_db() {
     assert_eq!(signals::signal_report(true, true, &f, 61 * m).verdict, SignalVerdict::NoSignalYet);
 }
 
+/// 지적 10: 훅이 정상인데 같은 사건을 세션 파일 폴링이 몇 초 늦게 읽은 반향(턴 끝 Stop → 파일 idle)은 "훅 뒤 활동" 이 아니다.
+/// 반향 유예는 기준점이 훅일 때만 — 연결 시각이 기준점이면 그 직후 활동도 그대로 센다(D-5 원래 판정).
+#[test]
+fn file_echo_right_after_a_hook_is_not_silent() {
+    let mut db = common::open_test_db("sigecho");
+    let m = 60_000;
+    let s = 1_000;
+    config_event(&db, "install", 10 * m);
+    // 연결 직후(1초 뒤) 세션 활동 — 훅 없음 → 그대로 활동(유예 없음)
+    ingest::ingest_file_signals(db.conn_mut(), &[file("e", 9, "busy", S::Working, 10 * m + s)], 10 * m + s).unwrap();
+    let f = signals::hook_signal_facts(db.conn()).unwrap();
+    assert_eq!(f.activity_after_ms, Some(10 * m + s), "연결 기준점 뒤 활동은 바로 센다");
+    assert_eq!(signals::signal_report(true, true, &f, 10 * m + s + SILENT_AFTER_MS).verdict, SignalVerdict::Silent);
+
+    // 훅 Stop(20분) → 폴러가 3초 뒤 파일 idle 을 읽음 → 6분 쉼: 훅은 정상 → 받는 중
+    ingest::ingest_hook(db.conn_mut(), &hook("e", HookEvent::Stop, 20 * m), 20 * m).unwrap();
+    ingest::ingest_file_signals(db.conn_mut(), &[file("e", 9, "idle", S::Idle, 20 * m + 3 * s)], 20 * m + 3 * s).unwrap();
+    let f = signals::hook_signal_facts(db.conn()).unwrap();
+    assert_eq!(f.activity_after_ms, None, "훅 직후 파일 반향은 활동이 아니다");
+    assert_eq!(signals::signal_report(true, true, &f, 26 * m).verdict, SignalVerdict::Receiving);
+
+    // 가장 느린 폴링(60초) 두 번 뒤의 반향도 활동이 아니다
+    ingest::ingest_file_signals(db.conn_mut(), &[file("e", 9, "busy", S::Working, 22 * m)], 22 * m).unwrap();
+    assert_eq!(signals::hook_signal_facts(db.conn()).unwrap().activity_after_ms, None);
+
+    // 훅 뒤 3분에 훅 없이 활동 → 그로부터 5분이 지나면 여전히 silent(D-5)
+    ingest::ingest_file_signals(db.conn_mut(), &[file("e", 9, "idle", S::Idle, 23 * m)], 23 * m).unwrap();
+    let f = signals::hook_signal_facts(db.conn()).unwrap();
+    assert_eq!(f.activity_after_ms, Some(23 * m));
+    assert_eq!(signals::signal_report(true, true, &f, 28 * m - 1).verdict, SignalVerdict::Receiving);
+    let r = signals::signal_report(true, true, &f, 28 * m);
+    assert_eq!((r.verdict, r.silent_since_ms), (SignalVerdict::Silent, Some(23 * m)));
+}
+
 /// 질의 계획(EXPLAIN QUERY PLAN) 을 출력한다 — 증거용(`--nocapture`). 출처별 질의는 세션 색인을 쓰는지 본다.
 #[test]
 fn query_plans() {

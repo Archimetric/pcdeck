@@ -1,7 +1,9 @@
 //! 복원 (F-03.9, MASTERPLAN-R3 D-8). 덮어쓰지 않는다: 원위치가 비면 원위치, 차 있으면 `이름 (복원 1).확장자`(폴더는
 //! `이름 (복원 1)`)… 순서로 빈 이름. 격리본을 **먼저 해시로 확인**하고(다르면 `restore_failed` `hash_mismatch`), 복원 의도
-//! (`note='restoring'` + `restore_path`)를 커밋한 뒤 옮긴다. 같은 볼륨 = 이름 바꾸기, 다른 볼륨 = 복사 → 복원본·격리본
-//! 해시 일치(증서) → 격리본 제거(`remove_verified_duplicate`).
+//! (`note='restoring'` + `restore_path`)를 커밋한 뒤 옮긴다. 같은 볼륨 = 이름 바꾸기, 다른 볼륨 = 같은 폴더의 임시 이름
+//! (`<이름>.pcdeck-restoring`)으로 복사 → 복원본·격리본 해시 일치(증서) → 최종 이름을 원장에 커밋하고 임시 이름을 그 이름으로
+//! 바꾸기(덮어쓰지 않음) → 격리본 제거(`remove_verified_duplicate`). 복사·해시가 끝나지 못한 사본은 임시 이름으로 남는다(지우지
+//! 않음, `restore_partial`) — 원래 이름의 정상본처럼 보이지 않는다.
 //!
 //! 오류는 `event_log restore_failed`(`reason` 4종: `hash_mismatch`·`io_error`·`volume_detached`·`quarantine_file_missing`).
 //! 원위치가 차 있어 새 이름으로 복원한 것은 실패가 아니다.
@@ -10,7 +12,7 @@ use super::ledger::{self, LedgerRow, note};
 use super::{QuarantineError, QuarantineOptions, fault, log_event};
 use crate::event_log::{self, Actor, EventKind, EventRecord, Level};
 use crate::storage::fault::FaultPoint;
-use crate::storage::fsops::r#move::{copy_moved, rename_moved};
+use crate::storage::fsops::r#move::{copy_moved, rename_into_place, rename_moved};
 use crate::storage::fsops::read;
 use crate::storage::fsops::remove::{self, VerifiedDuplicateProof, remove_verified_duplicate};
 use crate::storage::fsops::{FsError, verbatim_path, volume};
@@ -166,12 +168,26 @@ pub fn restore(
             return Err(e);
         }
     };
-    let ticket = ledger::begin_restore(conn, &row, target.as_path(), pinfo.file_id)?;
-    fault(opts, FaultPoint::RestoreIntentCommitted(row.id))?;
-    let renamed_to = renamed.then(|| target.as_str().to_owned());
     let tvol = volume::volume_id_of_path(target.as_path()).ok().and_then(|v| volume::canonical_volume_id(&v));
     let same_volume = tvol.as_ref() == volume::canonical_volume_id(&vol).as_ref() && tvol.is_some();
-    if same_volume && !opts.force_copy {
+    let by_rename = same_volume && !opts.force_copy;
+    // 다른 볼륨 = 같은 폴더의 임시 이름으로 복사한다(해시가 맞은 뒤에만 최종 이름으로 바꾼다 — 끝나지 못한 사본이 원래 이름으로
+    // 남아 정상본처럼 보이지 않게).
+    let dest = if by_rename {
+        target.clone()
+    } else {
+        match restoring_temp(&original) {
+            Ok(t) => t,
+            Err(e) => {
+                restore_failed(conn, row.id, "io_error", now);
+                return Err(e);
+            }
+        }
+    };
+    let ticket = ledger::begin_restore(conn, &row, dest.as_path(), pinfo.file_id)?;
+    fault(opts, FaultPoint::RestoreIntentCommitted(row.id))?;
+    if by_rename {
+        let renamed_to = renamed.then(|| target.as_str().to_owned());
         if let Err(e) = rename_moved(&ticket) {
             ledger::clear_restore_intent(conn, row.id)?;
             restore_failed(conn, row.id, "io_error", now);
@@ -191,25 +207,11 @@ pub fn restore(
             return Err(QuarantineError::Fs(e));
         }
     }
-    fault(opts, FaultPoint::AfterRestoreOs(row.id))?;
-    let code = finish_copy_restore(conn, &row, target.as_path(), renamed_to.as_deref(), opts, now)?;
-    log_event(conn, "restored", false, row.id, now);
-    Ok(RestoreOutcome { ledger_id: row.id, restore_path: target.as_str().to_owned(), renamed, note: code })
-}
-
-/// 복사 복원 마감: 복원본·격리본 해시(원장 해시와도) 일치 → 격리본 제거 → `restored`.
-fn finish_copy_restore(
-    conn: &Connection,
-    row: &LedgerRow,
-    target: &Path,
-    renamed_to: Option<&str>,
-    opts: &QuarantineOptions<'_>,
-    now: i64,
-) -> Result<Option<&'static str>, QuarantineError> {
+    // 복원본(임시 이름)·격리본 해시(원장 해시와도) 일치 확인 — 다르면 임시 이름 그대로 두고 표시.
     let proof = match VerifiedDuplicateProof::after_hash_match(
         row.id,
         &row.payload_path(),
-        target,
+        ticket.to(),
         row.is_directory,
         row.content_hash.as_deref(),
         &mut |_| true,
@@ -221,13 +223,76 @@ fn finish_copy_restore(
             return Err(QuarantineError::Proof(e));
         }
     };
+    let (target, renamed) = match place_restored(conn, &row, &ticket, &original, roots) {
+        Ok(t) => t,
+        Err(e) => {
+            // 확인된 복원본은 임시 이름 그대로 남는다(지우지 않음) — 원장은 그 자리를 가리키고 다시 [복원] 할 수 있다.
+            ledger::set_restore_path(conn, row.id, ticket.to())?;
+            ledger::set_note(conn, row.id, Some(note::RESTORE_PARTIAL))?;
+            restore_failed(conn, row.id, "io_error", now);
+            return Err(e);
+        }
+    };
+    fault(opts, FaultPoint::AfterRestoreOs(row.id))?;
+    let renamed_to = renamed.then(|| target.as_str().to_owned());
     let rep = remove_verified_duplicate(proof, &mut |k| !crate::storage::fault::hit(opts.fault, FaultPoint::DuringRestoreCleanup(row.id, k)));
     if rep.stopped {
         return Err(QuarantineError::Interrupted);
     }
     let code = (!rep.complete()).then_some(note::VAULT_COPY_LEFT);
-    ledger::set_restored(conn, row.id, now, renamed_to, code)?;
-    Ok(code)
+    ledger::set_restored(conn, row.id, now, renamed_to.as_deref(), code)?;
+    log_event(conn, "restored", false, row.id, now);
+    Ok(RestoreOutcome { ledger_id: row.id, restore_path: target.as_str().to_owned(), renamed, note: code })
+}
+
+/// 다른 볼륨 복원 확정: 지금 빈 최종 이름(원래 이름, 차 있으면 `(복원 n)`)을 다시 고르고, 그 자리를 원장에 **먼저** 커밋한 뒤
+/// 임시 이름의 복원본을 그 이름으로 바꾼다(덮어쓰지 않음). 그사이 그 이름이 차면 다시 고른다(몇 번까지).
+fn place_restored(
+    conn: &Connection,
+    row: &LedgerRow,
+    ticket: &ledger::MoveTicket,
+    original: &NormPath,
+    roots: &StorageRoots,
+) -> Result<(NormPath, bool), QuarantineError> {
+    let mut last = FsError::Refused("no_free_name");
+    for _ in 0..PLACE_TRIES {
+        let (target, renamed) = choose_target(original, row.is_directory, roots)?;
+        ledger::set_restore_path(conn, row.id, target.as_path())?;
+        match rename_into_place(ticket, target.as_path()) {
+            Ok(()) => return Ok((target, renamed)),
+            Err(e) => last = e,
+        }
+    }
+    Err(QuarantineError::Fs(last))
+}
+
+/// 다른 볼륨 복원의 임시 이름 표시(같은 폴더 안 `<이름>.pcdeck-restoring`, 겹치면 `-2`…). 끝나지 못한 복원 사본은 이 이름으로
+/// 남는다 — 원래 이름의 정상본과 섞이지 않는다.
+const RESTORING_MARK: &str = ".pcdeck-restoring";
+
+/// 최종 이름으로 바꾸기 시도 횟수.
+const PLACE_TRIES: u32 = 3;
+
+fn restoring_name(name: &str, n: u32) -> String {
+    if n == 1 { format!("{name}{RESTORING_MARK}") } else { format!("{name}{RESTORING_MARK}-{n}") }
+}
+
+/// 원래 경로의 폴더 안에서 비어 있는 임시 이름을 고른다(부모는 `choose_target` 이 이미 준비·검사했다).
+fn restoring_temp(original: &NormPath) -> Result<NormPath, QuarantineError> {
+    let parent = original.parent().ok_or(QuarantineError::Path(PathRefusal::DriveRoot))?;
+    let name = original.file_name();
+    for n in 1..=MAX_RENAME_TRIES {
+        let cand = restoring_name(name, n);
+        if read::find_by_name(parent.as_path(), &cand)?.is_none() {
+            return parent.join(&cand).map_err(QuarantineError::Path);
+        }
+    }
+    Err(QuarantineError::Fs(FsError::Refused("no_free_name")))
+}
+
+/// 원장의 복원 위치가 확정 전 임시 이름인가(원래 경로 자체는 아님).
+fn is_restoring_temp(target: &Path, original: &str) -> bool {
+    target.to_str() != Some(original) && target.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(RESTORING_MARK))
 }
 
 /// 재시작 복구(복원 의도가 남은 행). 반환 = 마감 뒤 상태.
@@ -239,6 +304,24 @@ pub fn resume_restore(conn: &Connection, row: &LedgerRow, opts: &QuarantineOptio
     let target = PathBuf::from(target);
     let payload_here = super::r#move::exists_no_follow(&row.payload_path());
     let target_here = super::r#move::exists_no_follow(&target);
+    if is_restoring_temp(&target, &row.original_path) {
+        // 다른 볼륨 복원이 최종 이름으로 바꾸기 전에 멈췄다 — 임시 이름의 사본은 확정하지 않고 그대로 둔다(지우지 않음).
+        // 격리본이 남아 있으므로 다시 [복원] 하면 새 임시 이름으로 처음부터 한다.
+        return match (payload_here, target_here) {
+            (true, false) => {
+                ledger::clear_restore_intent(conn, row.id)?;
+                Ok(LedgerState::SourceRemoved)
+            }
+            (true, true) => {
+                ledger::set_note(conn, row.id, Some(note::RESTORE_PARTIAL))?;
+                Ok(LedgerState::SourceRemoved)
+            }
+            _ => {
+                ledger::set_note(conn, row.id, Some(note::UNRESOLVED))?;
+                Ok(LedgerState::SourceRemoved)
+            }
+        };
+    }
     let renamed_to = (target.to_str() != Some(row.original_path.as_str())).then(|| target.to_string_lossy().into_owned());
     match (payload_here, target_here) {
         (true, false) => {

@@ -607,6 +607,38 @@ async function main() {
     }
   }
 
+  // =============== 13. R-045 G10(26): 5초 갱신이 같은 목록을 다시 짓지 않는다 · 바뀌어 다시 지어도 초점이 같은 단추로 ===============
+  {
+    const w = makeWorld(newCore({ presets: [presetOf({ id: 1, name: 'Focus' }), presetOf({ id: 2, name: 'Study' })] }));
+    await w.PC.t.ready();
+    w.PC.modes.start();
+    await w.PC.modes.refresh(true);
+    await settle();
+    const rowOf = (id) => w.doc.querySelectorAll('.mode-row').filter((r) => r.dataset.preset === String(id))[0] || null;
+    const row1 = rowOf(1);
+    await w.PC.modes.refresh();
+    await settle();
+    check('(R-045 26) 응답이 같으면 목록 줄을 다시 만들지 않는다(누르는 중인 단추가 바뀌지 않게)', row1 !== null && rowOf(1) === row1);
+    // 지우기 → 안내 한 줄 → 다음 주기 갱신에서 안내가 지워진다(다시 그리기를 건너뛰어도 예전처럼)
+    rowOf(2).querySelectorAll('.delete-btn')[0].click();
+    await settle();
+    const confirmBtn = rowOf(2).querySelectorAll('button').filter((b) => b.classList.contains('danger'))[0];
+    confirmBtn.click();
+    await settle();
+    check('(R-045 26) 지운 뒤 안내 한 줄', w.text('modes-list-status') === "'Study' 모드를 지웠습니다.", w.text('modes-list-status'));
+    await w.PC.modes.refresh();
+    await settle();
+    check('(R-045 26) 다음 주기 갱신에서 안내가 지워진다', w.text('modes-list-status') === '', w.text('modes-list-status'));
+    // 목록이 바뀌어 다시 지을 때: 초점이 있던 [미리보기] 로 돌아간다(키보드 사용자의 자리를 지킨다)
+    rowOf(1).querySelectorAll('.preview-btn')[0].focus();
+    w.core.presets[0].name = 'Focus 2';
+    await w.PC.modes.refresh();
+    await settle();
+    const act = w.doc.activeElement;
+    check('(R-045 26) 다시 지어도 초점이 같은 모드의 [미리보기] 로', rowOf(1) !== row1 && act && act.isConnected && act.classList.contains('preview-btn')
+      && act.parentNode && act.parentNode.parentNode === rowOf(1), act && act.className);
+  }
+
   console.log('NODE-RESULT pass=' + passed + ' fail=' + failed);
   process.exit(failed === 0 ? 0 : 1);
 }

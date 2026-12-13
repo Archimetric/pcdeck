@@ -96,6 +96,8 @@ messages! {
     UNSIGNED_NOTE = "setup.note.unsigned", "서명 없는 프로그램이라 처음 실행할 때 Windows 경고가 뜰 수 있습니다", "This program is not code-signed, so Windows may show a warning the first time you run it";
     DOCS_LINK = "setup.docs.link", "면책·개인정보·이용 조건 읽기", "Read the disclaimer, privacy notice and terms of use";
     DOCS_TITLE = "setup.docs.title", "면책·개인정보·이용 조건", "Disclaimer, privacy notice and terms of use";
+    // 설치 폴더 LICENSE.txt 의 머리 안내(화면에는 나오지 않는 파일 글) — 주소(URL)·계정 이름은 넣지 않는다(공개 주소는 제품 소유자 결정 대기: 정하면 이 키와 코어 표 `host.docs_license_source` 두 키를 함께 고친다 — 시험 `license_note_matches_the_core_table` 이 대조)
+    LICENSE_NOTE = "setup.license.note", "pcdeck 은 GNU General Public License 버전 3 으로 공개된 자유 소프트웨어입니다. 소스 코드는 pcdeck 공개 저장소에 있습니다(이 프로그램을 받은 내려받기 화면에 주소가 있습니다). 아래는 라이선스 원문입니다.", "pcdeck is free software released under the GNU General Public License version 3. The source code is in the pcdeck public repository (its address is on the download page where you got this program). The full license text follows.";
 
     // ---- 단추
     BTN_INSTALL = "setup.btn.install", "설치", "Install";
@@ -125,6 +127,8 @@ messages! {
     ERR_TOKEN = "setup.err.token", "관리자 권한으로 실행하지 마세요 — 일반 실행으로 다시 여세요.", "Do not run this as administrator — open it again with a normal run.";
     ERR_BUSY = "setup.err.busy", "다른 pcdeck 설치기가 이미 실행 중입니다.", "Another pcdeck installer is already running.";
     ERR_LOG_HINT = "setup.err.log_hint", "자세한 이유는 임시 폴더의 pcdeck-setup-<시각>.log 에 있습니다.", "The details are in pcdeck-setup-<time>.log in the temp folder.";
+    // 업데이트(`/update`) 실패 뒤 설치돼 있던 앱을 다시 띄웠을 때 실패 화면 끝에 한 줄(R-045)
+    UPDATE_RESTARTED = "setup.update.restarted", "설치돼 있던 pcdeck 을 다시 시작했습니다.", "The pcdeck that was already installed has been started again.";
 
     // ---- 제거 (SPEC-R6 §2.4)
     UNINSTALL_CONFIRM = "setup.uninstall.confirm", "pcdeck 을 제거합니다. 내 데이터(설정·기록)와 격리 보관함은 지우지 않습니다. Claude Code 설정에서 pcdeck 이 넣은 훅 항목을 뺍니다.", "pcdeck will be uninstalled. It does not delete your data (settings and history) or the quarantine vault. The hook entries that pcdeck added to the Claude Code settings are removed.";
@@ -214,7 +218,7 @@ mod tests {
             assert_eq!(placeholders(m.ko), placeholders(m.en), "{} 자리 표시자가 다르다", m.key);
             assert!(!m.en.contains('"') && !m.ko.contains('"'), "{} 큰따옴표", m.key);
         }
-        assert_eq!(ALL.len(), 49,"문구 줄 수 — 줄을 더하거나 뺐으면 이 숫자와 보고를 함께 고친다");
+        assert_eq!(ALL.len(), 51,"문구 줄 수 — 줄을 더하거나 뺐으면 이 숫자와 보고를 함께 고친다");
     }
 
     /// 영어 열에는 한글이 없다(번역 빠짐 = 한국어를 그대로 둔 것을 잡는다). 한국어 열에는 한글이 있다(자리 표시자·고유 이름뿐인 줄 제외).
@@ -269,10 +273,27 @@ mod tests {
         }
     }
 
+    /// R-045: `LICENSE.txt` 머리 안내는 앱 문서 화면의 라이선스 머리 안내(코어 문구 표 `host.docs_license_source`)와 두 언어 모두 글자까지
+    /// 같다 — 설치기는 코어에 기대지 않으므로 코어 표 파일을 글로 읽어 대조한다.
+    #[test]
+    fn license_note_matches_the_core_table() {
+        const CORE: &str = include_str!("../../pcdeck-core/src/i18n/table/resp_dashboard.rs");
+        let at = CORE.find("\"host.docs_license_source\",").expect("코어 표에 키가 있다");
+        let row = &CORE[at..];
+        let row = &row[..row.find("),").expect("줄 끝")];
+        let quoted: Vec<&str> = row.split('"').skip(1).step_by(2).collect();
+        assert_eq!(quoted, ["host.docs_license_source", LICENSE_NOTE.ko, LICENSE_NOTE.en]);
+    }
+
     /// 03 §2.4 의 그 절을 읽어, 한국어 열이 글자 그대로 들어 있는지 본다(`{이름}` 자리는 그 앞뒤 조각을 따로).
     #[test]
     fn korean_matches_03() {
-        let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md")).expect("03 읽기");
+        // 문서 없이도 되는 검사 — 공개 소스 트리(내부 설계 문서 폴더 없음)에서도 먼저 돈다
+        for (key, tray_word) in KO_DIFFERS_FROM_03 {
+            let m = ALL.iter().find(|m| m.key == *key).unwrap();
+            assert!(m.ko.contains(tray_word), "{key}: 한국어에 {tray_word} 가 있어야 한다");
+        }
+        let Some(doc) = crate::design_docs::read("docs/plan/03-features.md") else { return };
         let start = doc.find("### 2.4 설치기·제거 화면").expect("03 §2.4 절");
         let rest = &doc[start..];
         let end = rest[4..].find("\n---").map_or(rest.len(), |i| i + 4);
@@ -289,9 +310,7 @@ mod tests {
         }
         assert!(checked > 50, "대조한 조각 {checked}");
         // 예외 줄: 우리 한국어는 지금 트레이 문구를 쓰고, 03 에는 아직 옛 낱말이 있다(03 이 고쳐지면 이 단언이 깨져 예외를 빼게 한다)
-        for (key, tray_word) in KO_DIFFERS_FROM_03 {
-            let m = ALL.iter().find(|m| m.key == *key).unwrap();
-            assert!(m.ko.contains(tray_word), "{key}: 한국어에 {tray_word} 가 있어야 한다");
+        for (key, _) in KO_DIFFERS_FROM_03 {
             assert!(section.contains("[끝내기]"), "03 §2.4 가 고쳐졌다 — KO_DIFFERS_FROM_03 에서 {key} 를 뺀다");
         }
         for key in NOT_IN_03_YET {

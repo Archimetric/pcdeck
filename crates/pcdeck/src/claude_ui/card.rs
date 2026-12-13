@@ -13,16 +13,14 @@
 //! 이 창은 Claude 홈이 있고 칩이 켜졌을 때만, 칩을 눌렀을 때 만든다(F-04.1 — 창 클래스 등록도 그때만).
 
 use crate::app::{self, UiError};
+use crate::gdi_draw::{MemDc, Wrap, draw_line, draw_wrapped, fill_rect, fill_round, tone_color};
 use crate::modes_ui::card::{Card, CardLayout};
-use crate::modes_ui::model::Tone;
 use crate::theme::{self, Color};
 use crate::win::{self, Font, px};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateRoundRectRgn, CreateSolidBrush, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject,
-    DrawTextW, EndPaint, FillRect, GetStockObject, HDC, HGDIOBJ, InvalidateRect, NULL_PEN, PAINTSTRUCT, RoundRect, SRCCOPY,
-    SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
+    BeginPaint, CreateRoundRectRgn, DT_CENTER, DT_LEFT, DeleteObject, EndPaint, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT,
+    SetBkMode, SetWindowRgn, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW,
@@ -166,91 +164,40 @@ pub fn show(hwnd: HWND) {
     }
 }
 
-fn draw_text(hdc: HDC, font: &Font, text: &str, rect: RECT, color: (u8, u8, u8), align: u32) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = rect;
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(
-            DT_SINGLELINE.0 | DT_VCENTER.0 | DT_NOPREFIX.0 | DT_END_ELLIPSIS.0 | align,
-        );
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
-}
-
-fn draw_text_wrapped(hdc: HDC, font: &Font, text: &str, rect: RECT, color: (u8, u8, u8), top_inset: i32) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = RECT { top: rect.top + top_inset, ..rect };
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_LEFT.0 | DT_TOP.0);
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
-}
-
-fn fill_round(hdc: HDC, r: RECT, radius: i32, color: (u8, u8, u8)) {
-    unsafe {
-        let b = CreateSolidBrush(theme::c(color));
-        let ob = SelectObject(hdc, HGDIOBJ(b.0));
-        let op = SelectObject(hdc, GetStockObject(NULL_PEN));
-        let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-        SelectObject(hdc, op);
-        SelectObject(hdc, ob);
-        let _ = DeleteObject(HGDIOBJ(b.0));
-    }
-}
-
-fn tone_color(t: Tone) -> (u8, u8, u8) {
-    match t {
-        Tone::Normal => theme::get(Color::Text),
-        Tone::Muted => theme::get(Color::Muted),
-        Tone::Warn => theme::level_rgb(pcdeck_core::model::GaugeLevel::Caution),
-    }
-}
-
 fn draw(hdc: HDC, c: &ClaudeCardWin) {
     let l = &c.layout;
+    let full = RECT { left: 0, top: 0, right: l.w, bottom: l.h };
+    let buf = MemDc::compatible(hdc, l.w, l.h);
+    let mem = buf.dc;
+    fill_rect(mem, &full, theme::get(Color::Bg));
     unsafe {
-        let mem = CreateCompatibleDC(Some(hdc));
-        let bmp = CreateCompatibleBitmap(hdc, l.w, l.h);
-        let old = SelectObject(mem, HGDIOBJ(bmp.0));
-        let bg = CreateSolidBrush(theme::c(theme::get(Color::Bg)));
-        FillRect(mem, &RECT { left: 0, top: 0, right: l.w, bottom: l.h }, bg);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
         SetBkMode(mem, TRANSPARENT);
-        draw_text(mem, &c.fonts.title, &c.card.text.title, l.title, theme::get(Color::Text), DT_LEFT.0);
-        for (i, ((line, tone), r)) in c.card.text.lines.iter().zip(&l.lines).enumerate() {
-            if l.multi.get(i).copied().unwrap_or(false) {
-                draw_text_wrapped(mem, &c.fonts.body, line, *r, tone_color(*tone), px(c.dpi, 1.5));
-            } else {
-                draw_text(mem, &c.fonts.body, line, *r, tone_color(*tone), DT_LEFT.0);
-            }
-        }
-        let rad = px(c.dpi, 8.0);
-        for (b, (_, r)) in c.card.buttons.iter().zip(&l.buttons) {
-            let (fill, ink) = if b.id == BTN_CLOSE {
-                (theme::get(Color::CardAccent), theme::get(Color::OnCardAccent))
-            } else {
-                (theme::get(Color::CardBtn), theme::get(Color::Text))
-            };
-            fill_round(mem, *r, rad, fill);
-            if let Some(e) = theme::button_edge(theme::BtnState::Normal) {
-                win::stroke_round_styled(mem, *r, rad, c.dpi, e.color, e.dashed);
-            }
-            draw_text(mem, &c.fonts.body, &b.label, *r, ink, DT_CENTER.0);
-        }
-        if let Some(e) = theme::edge() {
-            win::stroke_round(mem, RECT { left: 0, top: 0, right: l.w - 1, bottom: l.h - 1 }, l.radius * 2, c.dpi, e);
-        }
-        let _ = BitBlt(hdc, 0, 0, l.w, l.h, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        let _ = DeleteObject(HGDIOBJ(bmp.0));
-        let _ = DeleteDC(mem);
     }
+    draw_line(mem, &c.fonts.title, &c.card.text.title, l.title, theme::get(Color::Text), DT_LEFT.0);
+    for (i, ((line, tone), r)) in c.card.text.lines.iter().zip(&l.lines).enumerate() {
+        if l.multi.get(i).copied().unwrap_or(false) {
+            draw_wrapped(mem, &c.fonts.body, line, *r, tone_color(*tone), Wrap { top_inset: px(c.dpi, 1.5), ellipsis: false });
+        } else {
+            draw_line(mem, &c.fonts.body, line, *r, tone_color(*tone), DT_LEFT.0);
+        }
+    }
+    let rad = px(c.dpi, 8.0);
+    for (b, (_, r)) in c.card.buttons.iter().zip(&l.buttons) {
+        let (fill, ink) = if b.id == BTN_CLOSE {
+            (theme::get(Color::CardAccent), theme::get(Color::OnCardAccent))
+        } else {
+            (theme::get(Color::CardBtn), theme::get(Color::Text))
+        };
+        fill_round(mem, *r, rad, fill);
+        if let Some(e) = theme::button_edge(theme::BtnState::Normal) {
+            win::stroke_round_styled(mem, *r, rad, c.dpi, e.color, e.dashed);
+        }
+        draw_line(mem, &c.fonts.body, &b.label, *r, ink, DT_CENTER.0);
+    }
+    if let Some(e) = theme::edge() {
+        win::stroke_round(mem, RECT { left: 0, top: 0, right: l.w - 1, bottom: l.h - 1 }, l.radius * 2, c.dpi, e);
+    }
+    buf.blit(hdc, &full);
 }
 
 fn post(id: u8) {

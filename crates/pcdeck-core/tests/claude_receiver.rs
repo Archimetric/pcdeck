@@ -468,3 +468,59 @@ fn run_files_are_the_only_open_points() {
     assert_eq!(found, want);
     assert_eq!(count("fn sneaky() { let _ = std::fs::read_to_string(\"x\"); }\n"), 1, "대조군");
 }
+
+/// 지적 31: DbSink 의 쓰기 실패가 밖에서 보인다 — 종류별 실패 수(Sink 를 넘긴 뒤에도 읽을 수 있는 공유 카운터)와
+/// 종류마다 첫 실패 한 번의 기록 콜백(오류 종류·SQLite 코드만, 값·본문·경로 없음).
+#[test]
+fn db_sink_failures_are_counted_and_logged_once_per_kind() {
+    let home = common::test_home("rcv-dbfail");
+    let db = pcdeck_core::db::Database::open(&home, "0.1.0-test", 1_000).unwrap();
+    let logged: Arc<Mutex<Vec<(String, Option<rusqlite::ErrorCode>)>>> = Arc::default();
+    let sink_log = Arc::clone(&logged);
+    let mut sink = DbSink::new(db, None)
+        .with_error_log(Box::new(move |kind: &'static str, code| sink_log.lock().unwrap().push((kind.to_owned(), code))));
+    let failures = sink.failures();
+    assert_eq!((failures.ingest(), failures.reject_write()), (0, 0));
+    let internal_errors = |sink: &DbSink| -> Vec<String> {
+        let mut st = sink.db().conn().prepare("SELECT detail_json FROM event_log WHERE kind = 'internal_error' ORDER BY id").unwrap();
+        st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
+    };
+    // 이 연결에서만 보이는 임시 트리거로 쓰기를 막는다(시험 DB 만 — 표는 그대로). 먼저 훅 적용만 막는다.
+    sink.db()
+        .conn()
+        .execute_batch("CREATE TEMP TRIGGER block_ev BEFORE INSERT ON claude_events BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
+        .unwrap();
+    sink.accepted(sig("sess-fail", HookEvent::UserPromptSubmit), 5_000);
+    sink.accepted(sig("sess-fail", HookEvent::Stop), 5_001);
+    assert_eq!(failures.ingest(), 2);
+    // 운영 기록: internal_error 한 행(종류 이름 + SQLite 확장 코드 — 트리거 거부 = SQLITE_CONSTRAINT_TRIGGER 1811), 값·본문 없음
+    let rows = internal_errors(&sink);
+    assert_eq!(rows.len(), 1, "같은 종류는 한 번만: {rows:?}");
+    assert!(rows[0].contains("\"module\":\"hook_ingest\"") && rows[0].contains("\"code\":1811"), "{}", rows[0]);
+    assert!(!rows[0].contains("sess-fail") && !rows[0].contains("demo") && !rows[0].contains("blocked"), "{}", rows[0]);
+
+    // 이번엔 event_log 쓰기도 막는다 — 거부 집계 쓰기 실패(기록도 못 남김)
+    sink.db()
+        .conn()
+        .execute_batch("CREATE TEMP TRIGGER block_log BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
+        .unwrap();
+    sink.rejected(Reject::BadToken, 5_002);
+    sink.tick(65_000); // 분이 바뀜 → 지난 분 집계 쓰기 → 실패
+    assert_eq!((failures.ingest(), failures.reject_write()), (2, 1));
+    let got = logged.lock().unwrap().clone();
+    assert_eq!(got.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), vec!["hook_ingest", "hook_rejected_write"], "종류마다 첫 실패만");
+    assert!(got.iter().all(|(_, c)| *c == Some(rusqlite::ErrorCode::ConstraintViolation)), "{got:?}");
+    assert_eq!(sink.last_error(), Some("hook_rejected_write"));
+    // 막힘이 풀리면 다음(2번째) 실패에서 남는다
+    sink.db().conn().execute_batch("DROP TRIGGER temp.block_log;").unwrap();
+    sink.db()
+        .conn()
+        .execute_batch("CREATE TEMP TRIGGER block_hr BEFORE INSERT ON event_log WHEN NEW.kind = 'hook_rejected' BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
+        .unwrap();
+    sink.rejected(Reject::BadToken, 70_000);
+    sink.tick(130_000);
+    assert_eq!(failures.reject_write(), 2);
+    let rows = internal_errors(&sink);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[1].contains("\"module\":\"hook_rejected_write\""), "{}", rows[1]);
+}

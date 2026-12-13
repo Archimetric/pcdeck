@@ -77,11 +77,6 @@ pub use storage::{service as storage_service, unavailable_error as storage_unava
 pub use supplier::set_dashboard_open;
 pub use view::refresh;
 pub use visibility::{apply_visibility, close_panel};
-// 문서(links.rs·dashboard/mod.rs 머리말)가 `app::…` 로 가리키는 연결 지점 — 지금은 밖에서 부르지 않는다
-#[allow(unused_imports)]
-pub use settings_apply::{apply_settings, capture_status};
-#[allow(unused_imports)]
-pub use supplier::collector_stats;
 
 use crate::args::Options;
 use crate::bar::BarState;
@@ -101,8 +96,8 @@ use std::cell::RefCell;
 use supplier::Supplier;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// 창 생성 실패 (안전 모드 경로로 넘길 수 있게 값으로 돌려준다).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,18 +230,7 @@ fn post_main(msg: u32, w: usize) {
     }
 }
 
-/// R1-T4: 알림 말풍선 기준 사각형 (보이는 알약, 숨었으면 None).
-#[allow(dead_code)] // R1-T4·T5 연결 지점 (links.rs 머리말)
-pub fn bubble_anchor() -> Option<RECT> {
-    with(|a| {
-        let b = a.bar.as_ref()?;
-        unsafe { IsWindowVisible(b.hwnd) }.as_bool().then(|| b.geometry.pill_rect())
-    })
-    .flatten()
-}
-
-/// R1-T4: 발표 모드가 지금 켜져 있는가 (켜져 있으면 말풍선 대신 색 변화만).
-#[allow(dead_code)] // R1-T4·T5 연결 지점 (links.rs 머리말)
+/// R1-T4: 발표 모드가 지금 켜져 있는가 (켜져 있으면 말풍선 대신 색 변화만). 대시보드 다리(`dashboard/host.rs`)가 쓴다.
 pub fn presentation_active() -> bool {
     with(|a| a.presentation_active).unwrap_or(true) // 모르면 가리는 쪽
 }

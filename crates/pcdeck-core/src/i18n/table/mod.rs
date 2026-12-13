@@ -83,7 +83,8 @@ use std::sync::OnceLock;
 /// 13 = R13-T-B4b(앱 대시보드 호스트의 응답·거부·대화상자 문구 — `resp_dashboard`, 알림 행은 키로 저장).
 /// 14 = R13-T-P(설정 탭 "Windows 설정 점검" 칸·"문서" 칸 `dash.settings.drift_*`·`docs_*` 12키 + 문서 명령 오류 `request.doc_values`).
 /// 15 = R13-T-F(결함 묶음 — 되돌려짐 용어 "원래대로 돌아간"/"changed back"·옛 용어 정리·크기 칸 `{size}`·새 키 `dash.peers.lan_default` 1개·뺀 키 `memory.claude.no_children` 1개).
-pub const TABLE_VERSION: i64 = 15;
+/// 16 = R-044(문서 칸 [라이선스 (GPL-3.0)] 단추 `dash.settings.docs_license` · 라이선스 머리 안내 `host.docs_license_source` · `request.doc_values` 에 license).
+pub const TABLE_VERSION: i64 = 16;
 
 /// 모든 묶음(검사 도구가 읽는 파일과 같은 목록 — 폴더의 `mod.rs` 밖 파일 전부).
 pub static GROUPS: &[&[Text]] = &[

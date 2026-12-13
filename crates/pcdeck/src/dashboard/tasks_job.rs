@@ -19,6 +19,7 @@
 //! 시험 모드(`--test-mode` + `PCDECK_HOME`)는 **실제 뒷단을 만들지 않는다.** 시험 기능 `test-winset` 빌드는 메모리 가짜 뒷단을, 기능이 없는
 //! 빌드는 아무것도 읽지도 바꾸지도 않는 뒷단([`AppTasksBackend::Inert`])을 쓴다. 운영 결과물에는 가짜 뒷단이 컴파일되지 않는다(`cfg`).
 
+use super::job_util::{log_short as short, open_job_db};
 use crate::app;
 use pcdeck_core::db::Database;
 use pcdeck_core::error::{CoreError, ErrorCode};
@@ -196,13 +197,7 @@ pub fn unavailable() -> CoreError {
 pub fn run(command: TasksCommand) -> Result<Value, CoreError> {
     let Some(inst) = installed() else { return Err(unavailable()) };
     let now = pcdeck_core::now_ms();
-    let db = match Database::open(&inst.home, pcdeck_core::APP_VERSION, now) {
-        Ok(db) => db,
-        Err(e) => {
-            app::log(&format!("tasks-tools db-open-failed {}", short(&e.to_string())));
-            return Err(CoreError::new(ErrorCode::Internal));
-        }
-    };
+    let db = open_job_db(&inst.home, "tasks-tools", now)?;
     let name = command.name();
     let result = handle_limited(Arc::clone(&inst.service), db, command, now, i18n::current());
     // 로그에는 명령 이름과 결과 코드만(작업 이름·경로·명령줄 없음 — M-7 ③)
@@ -211,10 +206,6 @@ pub fn run(command: TasksCommand) -> Result<Value, CoreError> {
         Err(e) => app::log(&format!("tasks-tools cmd={name} error={}", e.code.as_str())),
     }
     result
-}
-
-fn short(s: &str) -> String {
-    s.chars().take(60).filter(|c| !c.is_control()).collect()
 }
 
 /// 시험: 서비스 자리를 이 뒷단·데이터 폴더로 채운다(`None` 이면 비운다). 시험끼리는 [`test_lock`] 으로 줄 세운다.

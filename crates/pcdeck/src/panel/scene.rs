@@ -4,17 +4,15 @@
 //! **도형을 먼저 GDI+ 로 한 번에**(안티에일리어싱) 그리고, 그래픽 객체를 버린 **뒤에** 글자를 GDI 로 쓴다(`gfx` 머리말 규칙 —
 //! 그래픽 객체가 지워질 때 그린 것이 DC 에 반영된다). GDI+ 를 못 쓰면 둥근 사각형만 GDI 로 그리고 글자는 그대로 쓴다.
 
+use crate::gdi_draw::{self, fill_round};
 use crate::gfx;
 use crate::theme;
 use pcdeck_core::model::GaugeLevel;
 use crate::win::{self, Font};
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
-    DeleteObject, DrawTextW, GetStockObject, HDC, HGDIOBJ, NULL_PEN, RoundRect, SelectObject, SetTextColor,
-};
+use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, HDC};
 
-pub type Rgb = (u8, u8, u8);
+pub use crate::gdi_draw::Rgb;
 
 /// 덱 글꼴 (DPI 하나에서 만든다 — 덱 창과 함께 사라진다).
 pub struct PanelFonts {
@@ -175,35 +173,18 @@ impl Scene {
     }
 }
 
-pub fn draw_text(hdc: HDC, font: &Font, text: &str, rect: RECT, color: Rgb, align: Align) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = rect;
+fn draw_text(hdc: HDC, font: &Font, text: &str, rect: RECT, color: Rgb, align: Align) {
     let a = match align {
         Align::Left => DT_LEFT.0,
         Align::Center => DT_CENTER.0,
         Align::Right => DT_RIGHT.0,
     };
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt =
-            windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DT_SINGLELINE.0 | DT_VCENTER.0 | DT_NOPREFIX.0 | DT_END_ELLIPSIS.0 | a);
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
+    gdi_draw::draw_line(hdc, font, text, rect, color, a);
 }
 
 /// 여러 줄(단어 단위 줄바꿈) — 안내 문구가 잘리지 않게.
-pub fn draw_wrapped(hdc: HDC, font: &Font, text: &str, rect: RECT, color: Rgb) {
-    let mut u: Vec<u16> = text.encode_utf16().collect();
-    let mut r = rect;
-    unsafe {
-        let old = SelectObject(hdc, HGDIOBJ(font.0.0));
-        SetTextColor(hdc, theme::c(color));
-        let fmt = windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_LEFT.0);
-        DrawTextW(hdc, &mut u, &mut r, fmt);
-        SelectObject(hdc, old);
-    }
+fn draw_wrapped(hdc: HDC, font: &Font, text: &str, rect: RECT, color: Rgb) {
+    gdi_draw::draw_wrapped(hdc, font, text, rect, color, gdi_draw::Wrap::PLAIN);
 }
 
 fn draw_parts(hdc: HDC, font: &Font, parts: &[(String, Rgb)], rect: RECT, align: Align) {
@@ -259,23 +240,12 @@ fn draw_status(hdc: HDC, font: &Font, name: (&str, Rgb), level: GaugeLevel, mark
     }
 }
 
-pub fn fill_round(hdc: HDC, r: RECT, radius: i32, color: Rgb) {
-    unsafe {
-        let b = CreateSolidBrush(theme::c(color));
-        let ob = SelectObject(hdc, HGDIOBJ(b.0));
-        let op = SelectObject(hdc, GetStockObject(NULL_PEN));
-        let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-        SelectObject(hdc, op);
-        SelectObject(hdc, ob);
-        let _ = DeleteObject(HGDIOBJ(b.0));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, FillRect, GetPixel, SetBkMode, TRANSPARENT,
+        CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC, DeleteObject, FillRect, GetPixel, HGDIOBJ,
+        SelectObject, SetBkMode, TRANSPARENT,
     };
 
     const BG: Rgb = (24, 28, 36);

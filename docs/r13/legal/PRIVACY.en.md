@@ -78,7 +78,7 @@ pcdeck stores the following in your data folder (`%LOCALAPPDATA%\pcdeck`). This 
 
 - Records and settings can be deleted item by item inside pcdeck.
 - **Uninstalling pcdeck does not delete your data folder or the quarantine folder.** The folder still contains your connected device keys and the encrypted calendar address. Before giving this PC to someone else, disconnect your devices before uninstalling and delete the `%LOCALAPPDATA%\pcdeck` folder yourself.
-- Deleting the data folder yourself cannot be undone, and after it you can no longer undo Windows settings changed by pcdeck through pcdeck. We recommend pressing [Settings & history > Change history > Undo all] before deleting it.
+- Deleting the data folder yourself cannot be undone, and after it you can no longer undo Windows settings changed by pcdeck through pcdeck. We recommend pressing [Windows settings > Change history > Undo all] before deleting it.
 
 ## 8. Children
 

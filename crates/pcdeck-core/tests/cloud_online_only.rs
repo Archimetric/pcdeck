@@ -102,6 +102,8 @@ fn handle_info(n: &Node) -> HandleInfo {
         is_directory: n.attrs & ATTR_DIRECTORY != 0,
         number_of_links: 1,
         last_write_ms: 0,
+        change_ms: 0,
+        creation_ms: 0,
         file_id: FileId { volume_serial: 1, id: [0; 16], source: FileIdSource::FileIdInfo },
     }
 }

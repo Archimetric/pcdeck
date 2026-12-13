@@ -23,15 +23,17 @@ use std::time::{Duration, Instant};
 
 #[path = "common/test_dir.rs"]
 mod test_dir;
+#[path = "common/design_docs.rs"]
+mod design_docs;
 
 const ALL_ACTIONS: [ProtectAction; 4] =
     [ProtectAction::Close, ProtectAction::Throttle, ProtectAction::TrimWorkingSet, ProtectAction::RemoteRequest];
 
 // ───────────────────────── 1. 문서 계약 ─────────────────────────
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn backticks(cell: &str) -> Vec<String> {
@@ -52,7 +54,8 @@ fn table_331_rows(d: &str) -> Vec<Vec<String>> {
 
 #[test]
 fn doc_331_name_rows_match_constants() {
-    let rows = table_331_rows(&doc());
+    let Some(d) = doc() else { return };
+    let rows = table_331_rows(&d);
     let kinds: BTreeSet<&str> = rows.iter().map(|r| r[0].as_str()).collect();
     assert_eq!(
         kinds,
@@ -73,7 +76,7 @@ fn doc_331_name_rows_match_constants() {
 
 #[test]
 fn doc_f022_system_names_match_constants() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = d.lines().find(|l| l.starts_with("- **F-02.2**")).expect("F-02.2 줄 없음");
     let start = line.find("보호 목록(").expect("F-02.2 보호 목록 괄호") + "보호 목록(".len();
     let end = start + line[start..].find("보안 프로그램").expect("F-02.2 '보안 프로그램'");
@@ -85,8 +88,9 @@ fn doc_f022_system_names_match_constants() {
 
 #[test]
 fn doc_setting_key_protected_extra_json_exists() {
-    let d = doc();
-    assert!(d.contains("| `protected_extra_json` `[v1.1-③]` | `[]` |"), "03 §4.6 설정 키·기본값이 바뀜");
+    if let Some(d) = doc() {
+        assert!(d.contains("| `protected_extra_json` `[v1.1-③]` | `[]` |"), "03 §4.6 설정 키·기본값이 바뀜");
+    }
     assert_eq!(protect::user_list::parse("[]").unwrap(), Vec::<String>::new(), "기본값 [] 은 빈 목록");
 }
 

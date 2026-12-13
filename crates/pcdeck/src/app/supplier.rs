@@ -53,12 +53,6 @@ pub fn set_dashboard_open(open: bool) {
     });
 }
 
-/// R1-T5 진단 화면용: 수집기 통계 (가짜 공급원·안전 모드면 None).
-#[allow(dead_code)] // R1-T5 연결 지점
-pub fn collector_stats() -> Option<collector::CollectorStats> {
-    with(|a| a.supplier.as_ref().and_then(Supplier::collector).map(CollectorHandle::stats)).flatten()
-}
-
 pub(super) fn on_feed() {
     let r = with(|a| {
         let Some(mut u) = a.feed.latest() else { return (Vec::new(), Vec::new()) };

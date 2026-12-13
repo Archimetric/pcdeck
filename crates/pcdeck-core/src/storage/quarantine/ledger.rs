@@ -4,8 +4,8 @@
 //! 상태: `moving` → (`verified` →) `source_removed` → `restored` | `purged`, 그리고 `moving` → `failed`. 복원·비우기는
 //! 상태 칸에 중간 값이 없어서 **의도를 `note` 에 먼저 커밋**한다(`restoring`·`purging`) — 재시작 복구가 그 표시로 판정한다.
 //!
-//! [`MoveTicket`] = 이동·복사 OS 호출(`fsops/move.rs`)이 받는 표. 필드가 비공개라 이 파일의 두 함수
-//! ([`begin_move`]·[`begin_restore`])만 만든다 — 둘 다 원장 기록을 **커밋한 뒤에** 표를 돌려준다(기록 먼저).
+//! [`MoveTicket`] = 이동·복사 OS 호출(`fsops/move.rs`)이 받는 표. 필드가 비공개라 이 파일의 세 함수
+//! ([`begin_move`]·[`begin_restore`]·[`undo_move_ticket`])만 만든다 — 모두 원장 기록이 **커밋된 뒤에** 표를 돌려준다(기록 먼저).
 
 use super::QuarantineError;
 use crate::storage::fsops::read::FileId;
@@ -291,6 +291,32 @@ pub fn begin_restore(conn: &Connection, row: &LedgerRow, target: &Path, payload_
         is_dir: row.is_directory,
         direction: Direction::OutOfVault,
     })
+}
+
+/// 재시작 복구가 이름 바꾸기를 되돌릴 때의 표(원래 자리 ← 격리본). 행이 **지금도** `moving` 일 때만 — 기록은 이미 커밋돼
+/// 있다(`begin_move`). `payload_id` = 지금 격리본의 파일 ID.
+pub fn undo_move_ticket(conn: &Connection, row: &LedgerRow, payload_id: FileId) -> Result<MoveTicket, QuarantineError> {
+    let now = get(conn, row.id)?.ok_or(QuarantineError::NotFound)?;
+    if now.state != Some(LedgerState::Moving) {
+        return Err(QuarantineError::State);
+    }
+    Ok(MoveTicket {
+        ledger_id: row.id,
+        from: PathBuf::from(&now.original_path),
+        to: now.payload_path(),
+        from_id: payload_id,
+        is_dir: now.is_directory,
+        direction: Direction::IntoVault,
+    })
+}
+
+/// 복원 중(`restoring`) 행의 갈 곳을 바꾼다 — 다른 볼륨 복원이 임시 이름의 복원본을 최종 이름으로 바꾸기 **전에** 커밋한다.
+pub fn set_restore_path(conn: &Connection, id: i64, target: &Path) -> Result<bool, QuarantineError> {
+    let t = target.to_str().ok_or(QuarantineError::Fs(crate::storage::fsops::FsError::BadPath("not_unicode")))?;
+    Ok(conn.execute(
+        "UPDATE quarantine_ledger SET restore_path = ?2 WHERE id = ?1 AND state = 'source_removed' AND note = ?3",
+        params![id, t, note::RESTORING],
+    )? == 1)
 }
 
 // ---------------------------------------------------------------- 전이

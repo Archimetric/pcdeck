@@ -201,7 +201,6 @@ Other checks:
 
 ```powershell
 cargo test -j 2
-python tools/check_encoding.py
 python tools/check_licenses.py
 python tools/check_forbidden_calls.py
 ```

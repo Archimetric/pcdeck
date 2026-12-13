@@ -13,7 +13,8 @@
 * NSIS 설치기·MSI·CAB 처럼 zip 이 아닌 압축 안은 볼 수 없다 - 풀어서 폴더로 검사한다.
 * 이 검사의 통과는 완료 근거가 아니다. CTO 독립 재검증(V1)이 하드 게이트다.
 
-종료 코드: 0 = 발견 없음, 1 = 발견, 2 = 사용 오류(값 목록 없음/비어 있음/저장소 안, 대상 없음, 검사한 파일 0개)
+종료 코드: 0 = 발견 없음, 1 = 발견, 2 = 사용 오류(값 목록 없음/비어 있음/저장소 안, 대상 없음, 검사한 파일 0개,
+          누출을 못 찾았는데 읽지 못한 파일이 1개 이상 - 누출을 찾았으면 1 이 우선)
 """
 
 import argparse
@@ -147,15 +148,20 @@ def run(values_file, targets, chunk_size=CHUNK):
     """반환: (파일 수, 값 개수, 발견 리스트). 사용 오류는 UsageError."""
     values = load_values(values_file)
     patterns = build_patterns(values)
-    scanned, hits = 0, []
+    scanned, hits, unreadable = 0, [], 0
     for path, rel in walk_targets(targets):
         scanned += 1
         try:
             hits += scan_file(path, rel, patterns, chunk_size)
         except OSError as exc:
+            unreadable += 1
             print(f"[경고] 읽지 못함: {rel} ({exc.__class__.__name__})", file=sys.stderr)
     if scanned == 0:
         raise UsageError("검사한 파일이 0개 - 빈 폴더는 '통과'가 아니다")
+    # 못 읽은 파일은 검사하지 못한 것이지 '누출 0' 이 아니다(fail-closed).
+    # 이미 누출을 찾았으면 그 결과(1)가 우선이고, 경고 줄은 위에서 이미 나갔다.
+    if unreadable and not hits:
+        raise UsageError(f"읽지 못한 파일 {unreadable}개 - 검사하지 못했으므로 통과가 아니다")
     return scanned, len(values), hits
 
 

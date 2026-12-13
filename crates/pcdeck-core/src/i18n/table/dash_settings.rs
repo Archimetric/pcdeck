@@ -91,6 +91,7 @@ pub const ENTRIES: &[Text] = &[
     t("dash.settings.docs_privacy", "개인정보", "Privacy"),
     t("dash.settings.docs_terms", "이용 조건", "Terms of use"),
     t("dash.settings.docs_notices", "오픈소스 고지", "Open-source notices"),
+    t("dash.settings.docs_license", "라이선스 (GPL-3.0)", "License (GPL-3.0)"),
     t("dash.settings.docs_failed", "문서를 불러오지 못했습니다 — {why}", "Could not load the document — {why}"),
     t("dash.settings.docs_body_label", "문서 본문", "Document text"),
     // 저장 결과 줄 (F-00.12 — 적용 확인)

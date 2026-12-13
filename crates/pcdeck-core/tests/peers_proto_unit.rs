@@ -464,6 +464,37 @@ fn recheck_right_before_execution() {
     assert_eq!(code(&r), Some(ErrorCode::Revoked));
 }
 
+/// 받는 쪽의 일시적인 DB 오류는 `REVOKED` 가 아니다 — 요청 기기는 `REVOKED` 를 받으면 이 PC 를 영구 해제하므로, 쓰기 잠금이
+/// 길어지거나 읽기가 실패한 순간을 해제로 답하면 한 번의 일시 오류로 페어링이 끊어진다.
+#[test]
+fn local_db_error_is_not_revoked() {
+    let n = ready("hdb");
+    let (p, _) = fabricate(&n, "peer", Permission::View, None);
+    // ⑤ 카운터: 다른 연결이 쓰기 잠금을 busy_timeout 보다 오래 쥔다.
+    let blocker = pcdeck_core::db::Database::open(&n.home, "t", 1).unwrap();
+    blocker.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+    let r = send(&n, &p, 1, WALL0, "ping", "{}");
+    blocker.conn().execute_batch("ROLLBACK").unwrap();
+    drop(blocker);
+    assert_eq!(code(&r), Some(ErrorCode::Busy), "쓰기 잠금 = 일시 오류");
+    assert_eq!(n.row(&p.device_id).trust_state, TrustState::Trusted);
+    assert_eq!(counter_in(&n, &p.device_id), 0, "카운터는 갱신되지 않았다");
+    n.clock.advance(1_000);
+    assert!(send(&n, &p, 1, WALL0, "ping", "{}").result.is_ok(), "잠금이 풀리면 같은 카운터로 다시 받는다");
+    // ⑪ 재검사: 실행 직전 기기 행을 읽지 못한다(표가 사라진 것처럼) → 해제가 아니라 내부 오류.
+    let (p2, _) = fabricate(&n, "peer2", Permission::View, None);
+    let me = n.self_id();
+    let home = n.home.clone();
+    let hide = || {
+        let db = pcdeck_core::db::Database::open(&home, "t", 1).unwrap();
+        db.conn().execute_batch("ALTER TABLE devices RENAME TO devices_hidden").unwrap();
+    };
+    let req = envelope(&p2.device_id, &me, 1, WALL0, "ping", "{}");
+    n.clock.advance(1_000);
+    let r = handler::process(n.core(), &p2, &me, PEER_IP, &wire::encode_request(&req), &hide);
+    assert_eq!(code(&r), Some(ErrorCode::Internal), "재검사 읽기 실패 = 내부 오류");
+}
+
 /// `state_request` 응답 = 허용 키 전부 + `perm_granted`(N-09) — 요청자 쪽 엄격 해석이 받는다.
 #[test]
 fn state_response_shape_and_perm_granted() {

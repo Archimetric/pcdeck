@@ -5,7 +5,7 @@
 //!   사본을 만들지 않는다), 시험 모드면 데이터 폴더 잠금(`DataHome::guard_path`)도 통과해야 한다.
 //! - 상한: 표본 [`MAX_SAMPLE_ROWS`]·이벤트 [`MAX_EVENT_ROWS`] — 넘으면 **오래된 쪽**을 자르고 `truncated`. 표본은 한 줄씩 흘려 쓰고
 //!   (E1 10초 간격 30일 ≈ 26만 행이어도 메모리에 쌓지 않는다) 이벤트(≤ 5만)는 먼저 읽어 시각 순으로 끼워 넣는다.
-//! - 이벤트 질의는 `kind IN (어휘 28개)` 로 `idx_event_log_kind (kind, ts_ms)` 를 탄다(시각만 보는 색인이 없어서 — DDL 은 바꾸지 않는다).
+//! - 이벤트 질의는 `kind IN (EventKind::ALL 전부)` 로 `idx_event_log_kind (kind, ts_ms)` 를 탄다(시각만 보는 색인이 없어서 — DDL 은 바꾸지 않는다).
 //!   표본 질의는 `idx_resource_samples_ts`.
 
 use super::csv::{self, EventRow, SampleRow};
@@ -108,26 +108,18 @@ pub fn default_file_name_at(range: Range, now_ms: i64, offset_min: Option<i32>) 
     default_file_name(range, num(0, 4) as i32, num(5, 7), num(8, 10))
 }
 
-fn lowered(p: &Path) -> String {
-    p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
-}
-
-/// `inner` 가 `outer` 와 같거나 그 아래인가(대소문자 무시, 경로 조각 경계).
-fn within(inner: &Path, outer: &Path) -> bool {
-    let (i, o) = (lowered(inner), lowered(outer));
-    i == o || (i.starts_with(&o) && i.as_bytes().get(o.len()) == Some(&b'\\'))
-}
-
 /// 저장 위치 판정. 통과하면 `Ok`.
+///
+/// 데이터 폴더 안인지는 `home::path_norm::within` 하나로 본다 — 글자 정규화(`/`·`.`·`..`·`\\?\`·대소문자)와 실제 위치
+/// (정션·심볼릭 링크 해석) 두 단계 중 어느 쪽이라도 안이면 안이다(실패 시 안전한 쪽, `guard_path` 와 같은 판정).
 pub fn check_target(home: &DataHome, target: &Path) -> Result<(), ExportError> {
     if !target.is_absolute() || target.file_name().is_none() {
         return Err(ExportError::BadTarget);
     }
     let parent = target.parent().ok_or(ExportError::BadTarget)?;
-    let parent_real = std::fs::canonicalize(parent).map_err(|_| ExportError::BadTarget)?;
-    let root = home.root();
-    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if within(&parent_real, &root_real) || within(parent, root) {
+    // 부모 폴더가 없으면 BadTarget(판정 전에 — 없는 폴더에는 쓸 수 없다).
+    std::fs::canonicalize(parent).map_err(|_| ExportError::BadTarget)?;
+    if crate::home::path_norm::within(parent, home.root()) {
         return Err(ExportError::InsideDataFolder);
     }
     home.guard_path(target).map_err(|_| ExportError::InsideDataFolder)?;
@@ -138,7 +130,7 @@ const SAMPLE_COLUMNS: &str = "ts_ms, commit_used_bytes, commit_limit_bytes, avai
      cpu_percent, disk_free_bytes, disk_total_bytes, on_battery, page_input_per_sec, disk_queue_length, gpu_util_percent, \
      net_recv_bytes_per_sec, net_sent_bytes_per_sec, active_run_id";
 
-/// 이벤트 질의 원문(어휘 28개를 `IN` 으로 — 색인을 타게).
+/// 이벤트 질의 원문(`EventKind::ALL` 전부를 `IN` 으로 — 색인을 타게).
 pub fn events_sql() -> String {
     let kinds: Vec<String> = EventKind::ALL.iter().map(|k| format!("'{}'", k.as_str())).collect();
     format!(
@@ -290,11 +282,40 @@ mod tests {
         assert_eq!(default_file_name_at(Range::Month, t, None), "pcdeck-기록-20251118-30d.csv");
     }
 
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        // 이 시험 묶음이 끝날 때 정리된다(R-018) — 만들기 전에 등록한다
+        let dir = crate::test_dir::fresh_path("pcdeck-core-unit", name);
+        crate::test_dir::own(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 데이터 폴더 안 판정이 어떤 철자로 적어도 같다(대소문자·`/`·`..`·`\\?\`·조각 경계·조상).
+    /// 운영 모드 객체라 `guard_path` 는 아무것도 막지 않는다 — 이 판정 하나만 본다.
     #[test]
-    fn within_is_case_insensitive_and_component_bounded() {
-        assert!(within(Path::new(r"C:\Data\PcDeck\sub"), Path::new(r"c:\data\pcdeck")));
-        assert!(within(Path::new(r"C:\Data\PcDeck"), Path::new(r"c:\data\pcdeck\")));
-        assert!(!within(Path::new(r"C:\Data\PcDeck2"), Path::new(r"c:\data\pcdeck")));
-        assert!(!within(Path::new(r"C:\Data"), Path::new(r"c:\data\pcdeck")));
+    fn check_target_refuses_the_data_folder_in_any_spelling() {
+        let base = temp_root("export-target");
+        let root = base.join("PcDeck");
+        let sibling = base.join("PcDeck2");
+        let outside = base.join("other");
+        for d in [root.join("sub"), sibling.clone(), outside.clone()] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        let home = DataHome::production_at_for_unit_test(root.clone());
+        let inside = |p: std::path::PathBuf| matches!(check_target(&home, &p), Err(ExportError::InsideDataFolder));
+        let s = root.to_string_lossy().into_owned();
+        assert!(inside(root.join("x.csv")));
+        assert!(inside(std::path::PathBuf::from(s.to_uppercase()).join("SUB").join("x.csv")), "대소문자");
+        assert!(inside(std::path::PathBuf::from(s.replace('\\', "/")).join("sub/x.csv")), "슬래시");
+        assert!(inside(outside.join("..").join("PcDeck").join("x.csv")), "`..` 로 돌아 들어옴");
+        assert!(inside(root.join("sub").join(".").join("x.csv")), "`.`");
+        assert!(inside(std::path::PathBuf::from(format!(r"\\?\{s}")).join("x.csv")), "verbatim 접두");
+        // 바깥: 이름이 이어진 형제·조상·다른 폴더
+        assert!(check_target(&home, &sibling.join("x.csv")).is_ok(), "PcDeck2 는 PcDeck 안이 아니다");
+        assert!(check_target(&home, &base.join("x.csv")).is_ok(), "조상 폴더는 안이 아니다");
+        assert!(check_target(&home, &outside.join("x.csv")).is_ok());
+        // 부모 폴더 없음·상대 경로는 판정 전에 BadTarget
+        assert!(matches!(check_target(&home, &root.join("missing").join("x.csv")), Err(ExportError::BadTarget)));
+        assert!(matches!(check_target(&home, Path::new("x.csv")), Err(ExportError::BadTarget)));
     }
 }

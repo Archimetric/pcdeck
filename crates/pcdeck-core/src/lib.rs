@@ -39,6 +39,8 @@ pub mod claude;
 pub mod cloud;
 pub mod db;
 pub mod collector;
+/// DPAPI 감싸기·풀기 한 곳(비밀 버퍼 지우기 규칙 하나).
+pub(crate) mod dpapi;
 pub mod error;
 pub mod event_log;
 pub mod history;

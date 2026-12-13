@@ -289,6 +289,22 @@ async function main() {
     w.$('peers-refresh-' + ID('7')).focus();
     await w.refresh();
     check('다시 그려도 초점이 같은 단추에 남는다', w.focusIs() && w.focusIs().id === 'peers-refresh-' + ID('7'));
+    // R-045 G10(26): 목록이 같으면 카드를 다시 짓지 않고, 권한 낮추기 칸에 있는 동안은 바뀌어도 다시 짓지 않는다(펼친 목록이 닫히지 않게)
+    {
+      const sel0 = w.$('peers-lower-' + ID('1'));
+      await w.refresh();
+      check('(R-045 26) 목록이 같으면 기기 카드를 다시 짓지 않는다', sel0 !== null && w.$('peers-lower-' + ID('1')) === sel0);
+      sel0.focus();
+      core.list = JSON.parse(JSON.stringify(core.list));
+      core.list.devices.filter((d) => d.device_id === ID('7'))[0].name = '시계 PC 2';
+      await w.refresh();
+      check('(R-045 26) 권한 낮추기 칸에 있는 동안은 목록이 바뀌어도 다시 짓지 않는다', w.$('peers-lower-' + ID('1')) === sel0 && w.card(ID('7')).textContent.indexOf('시계 PC 2') < 0);
+      w.doc.activeElement = w.doc.body;
+      await w.refresh();
+      check('(R-045 26) 칸을 떠난 뒤 갱신에서 바뀐 목록이 보인다', w.card(ID('7')).textContent.indexOf('시계 PC 2') >= 0);
+      core.list.devices.filter((d) => d.device_id === ID('7'))[0].name = '시계 PC'; // 아래 시험이 쓰는 이름으로 되돌린다
+      await w.refresh();
+    }
     // 메인(F-05.11·17)
     await w.click('peers-hq-set-' + ID('7'));
     check('[메인으로 표시] → 확인 대화상자 1개(F-05.17 문구) · 처음 초점 = [취소]', w.dialogs().length === 1 && w.dlgText().indexOf(T.HQ_TEXT) >= 0 && w.focusIs().textContent === '취소');
@@ -381,7 +397,11 @@ async function main() {
     dlg.dispatchEvent({ type: 'cancel', preventDefault() {} });
     await settle();
     check('Esc(숨기기) → 대화상자 DOM 0 · 코드가 문서에 없다 · 카드에 대기 줄 + [코드 다시 보기]', w.dialogs().length === 0 && w.allText().indexOf('654 321') < 0 && w.text('peers-host-line').indexOf('K7QD') >= 0 && w.$('peers-host-show') !== null);
+    // R-045 G10(26): 1초 폴링이 줄을 다시 그려도 [코드 다시 보기] 단추·줄 요소는 그대로(누르는 중 바뀌면 클릭이 사라진다)
+    const showBtn0 = w.$('peers-host-show');
+    const line0 = w.$('peers-host-line');
     await w.tick();
+    check('(R-045 26) 1초 폴링 뒤에도 [코드 다시 보기] 단추·대기 줄 요소가 같은 것', w.$('peers-host-show') === showBtn0 && w.$('peers-host-line') === line0 && w.text('peers-host-line').indexOf('K7QD') >= 0);
     check('숨긴 동안 폴링이 대화상자를 다시 열지 않는다', w.dialogs().length === 0);
     const before = w.count('pairing.current_code');
     await w.click('peers-host-show');

@@ -50,10 +50,10 @@ fn code_of(out: &str) -> String {
     parsed(out).get("error").and_then(|e| e.get("code")).and_then(Value::as_str).unwrap_or("").to_owned()
 }
 
-/// 네 문서 모두 화면 스레드에서 바로 답한다(작업표 없음) — 응답 `{doc, lang, text}`.
+/// 다섯 문서(면책·개인정보·이용 조건·오픈소스 고지·라이선스) 모두 화면 스레드에서 바로 답한다(작업표 없음) — 응답 `{doc, lang, text}`.
 #[test]
 fn every_document_replies_immediately() {
-    for doc in ["disclaimer", "privacy", "terms", "notices"] {
+    for doc in ["disclaimer", "privacy", "terms", "notices", "license"] {
         let args = format!(r#"{{"doc":"{doc}"}}"#);
         let Routed::Reply(out) = route(&text(11, "docs.get", &args), &mut Nothing) else { panic!("{doc}: 작업표가 되면 안 된다") };
         let v = parsed(&out);
@@ -83,5 +83,5 @@ fn unknown_docs_commands_and_arguments_are_rejected_in_the_bridge() {
 fn bad_document_name_message_comes_from_the_table() {
     let Routed::Reply(out) = route(&text(3, "docs.get", r#"{"doc":"other"}"#), &mut Nothing) else { panic!("거부") };
     let msg = parsed(&out).get("error").and_then(|e| e.get("message_ko")).and_then(Value::as_str).unwrap_or("").to_owned();
-    assert!(msg.contains("disclaimer") && !msg.contains("request.doc_values"), "{msg}");
+    assert!(msg.contains("disclaimer") && msg.contains("license") && !msg.contains("request.doc_values"), "{msg}");
 }

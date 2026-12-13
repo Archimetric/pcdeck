@@ -9,9 +9,12 @@ use pcdeck_core::i18n::{Lang, ko};
 use pcdeck_core::calendar::ENABLED_KEY;
 use pcdeck_core::ipc::calendar::CalendarCommand;
 
-fn doc() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/plan/03-features.md");
-    std::fs::read_to_string(path).expect("03-features.md 를 읽을 수 있어야 함")
+#[path = "common/design_docs.rs"]
+mod design_docs;
+
+/// 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None` — 시험이 건너뛴다(`common/design_docs.rs`).
+fn doc() -> Option<String> {
+    design_docs::read("docs/plan/03-features.md")
 }
 
 fn line_with<'a>(d: &'a str, marker: &str) -> &'a str {
@@ -26,7 +29,7 @@ fn quoted(line: &str, s: &str) {
 
 #[test]
 fn s4_strings_commands_and_setting_are_03_verbatim() {
-    let d = doc();
+    let Some(d) = doc() else { return };
     let line = line_with(&d, "**R7 S4 구현 정정");
     for s in [
         reject_ko(),
@@ -68,6 +71,6 @@ fn s4_strings_commands_and_setting_are_03_verbatim() {
     // 보안 검토 반영: 직접 연결만(S4-05)·AC-29 전제(S4-13)
     assert!(line.contains("**직접 연결만**"));
     assert!(line_with(&d, "| AC-29 | F-00.6 |").contains("구글 캘린더 읽기가 꺼져 있거나 주소가 없다"));
-    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/r7/SPEC-R7.md")).unwrap();
+    let spec = design_docs::read("docs/r7/SPEC-R7.md").expect("docs/plan 이 있으면 SPEC-R7.md 도 읽혀야 함");
     assert!(spec.contains("**직접 연결만**(`WINHTTP_ACCESS_TYPE_NO_PROXY`)") && !spec.contains("프록시는 시스템 기본"));
 }

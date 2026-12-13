@@ -262,9 +262,19 @@ pub fn execute(
         return Err(ExecError::Interrupted);
     }
     let scan_root = record::scan_root(conn, grant.scan_id)?;
+    let mut cancelled = false;
     for (it, intent) in &items {
         if fault(deps, FaultPoint::BeforeItemAction(it.id)).is_err() {
             return Err(ExecError::Interrupted);
+        }
+        // 취소는 항목 사이에서만 본다(항목 도중에 멈추면 격리 복사의 부분 사본이 남는다). 취소 뒤 항목은 손대지 않고
+        // `skipped` 로 결과 칸을 채운다 — 의도만 있고 결과가 없는 행(재시작 복구 대상)을 남기지 않는다.
+        cancelled = cancelled || deps.cancel.is_some_and(CancelToken::is_cancelled);
+        if cancelled {
+            let o = ItemOutcome::new(it.id, ItemResult::Skipped, None);
+            record::record_result(conn, &o, now)?;
+            out.add(o);
+            continue;
         }
         let o = match run_item(conn, ctx, vault, grant, it, *intent, scan_root.as_ref(), deps, now) {
             Ok(o) => o,

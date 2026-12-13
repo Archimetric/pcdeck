@@ -50,4 +50,11 @@ pub const ENTRIES: &[Text] = &[
     // 기록 CSV 저장 대화상자(표준 저장 대화상자의 이름과 형식 칸)
     t("host.history_dialog_title", "기록 CSV 저장", "Save history CSV"),
     t("host.history_dialog_filter", "CSV 파일 (*.csv)", "CSV files (*.csv)"),
+    // 문서 명령 `docs.get {doc:"license"}` 의 머리 안내(R-044) — 라이선스 원문 앞에 한 줄 + 빈 줄로 붙는다. 주소(URL)·계정 이름은 넣지 않는다
+    // (공개 주소는 제품 소유자 결정 대기 — 정하면 이 키와 설치기 `setup.license.note` 두 키를 함께 고친다. 설치기 시험 `license_note_matches_the_core_table` 이 대조)
+    t(
+        "host.docs_license_source",
+        "pcdeck 은 GNU General Public License 버전 3 으로 공개된 자유 소프트웨어입니다. 소스 코드는 pcdeck 공개 저장소에 있습니다(이 프로그램을 받은 내려받기 화면에 주소가 있습니다). 아래는 라이선스 원문입니다.",
+        "pcdeck is free software released under the GNU General Public License version 3. The source code is in the pcdeck public repository (its address is on the download page where you got this program). The full license text follows.",
+    ),
 ];

@@ -1,5 +1,6 @@
 //! 설치·업데이트 (SPEC-R6 §2.2 — 먼저 기록, 실패하면 원래대로).
 //!
+//! 0. 옛 설치 목록에 없는 문서 이름으로 사용자가 둔 파일이 있으면 그 이름은 이번 설치에서 건너뛴다(`user_documents` — R-045).
 //! 1. 새 파일을 설치 폴더 안 `.<이름>.pcdeck-new` 로 쓰고 SHA-256 대조(같은 내용을 다시 읽어서).
 //! 2. 기존 파일을 `.<이름>.pcdeck-old` 로 이름 바꾸기 → 새 파일을 제 이름으로. 하나라도 실패하면 전체를 되돌리고
 //!    "Claude Code 를 닫은 뒤 다시" 안내(실행 중 exe 의 이름 바꾸기는 SP-4 실측 — S5-RESULT).
@@ -138,6 +139,9 @@ pub fn run(t: &Target, files: &[NewFile], opts: &Opts) -> Result<Report, Install
         Err(e) => return Err(InstallError::CreateDir(e)),
     }
     let before = detect(t);
+    let kept = user_documents(dir, before.manifest_bytes.as_deref(), files);
+    let files: Vec<&NewFile> = files.iter().filter(|f| !kept.contains(&f.name)).collect();
+    let files = files.as_slice();
 
     // 0. 지난 실패·지난 업데이트가 남긴 같은 이름 치우기(.pcdeck-new 는 실패 정리, .pcdeck-old 는 지난번 pending_old)
     let all_names: Vec<&'static str> = files.iter().map(|f| f.name).chain(std::iter::once(MANIFEST_NAME)).collect();
@@ -208,7 +212,11 @@ pub fn run(t: &Target, files: &[NewFile], opts: &Opts) -> Result<Report, Install
         files: files.iter().map(|f| Entry { name: f.name, sha256: f.sha256.clone(), size: f.bytes.len() as u64 }).collect(),
         pending_old: swaps.iter().filter(|s| s.had_old).map(|s| manifest::old_name(s.name)).collect(),
     };
-    if let Err(e) = write_manifest(dir, &m) {
+    #[cfg(all(test, feature = "test-root"))]
+    let first_write = if take_fault(Fault::Manifest) { Err(FAULT_CODE) } else { write_manifest(dir, &m) };
+    #[cfg(not(all(test, feature = "test-root")))]
+    let first_write = write_manifest(dir, &m);
+    if let Err(e) = first_write {
         line(format!("install manifest_failed win32={e}"));
         rollback(dir, &swaps, files);
         return Err(InstallError::Manifest(e));
@@ -266,7 +274,33 @@ pub fn run(t: &Target, files: &[NewFile], opts: &Opts) -> Result<Report, Install
     Ok(report)
 }
 
-fn write_uninstall_entry(t: &Target, files: &[NewFile], opts: &Opts) -> Result<(), u32> {
+/// 이번 설치에서 건너뛸 문서 이름(R-045 CR1) — 옛 설치 목록에 없는 문서 이름인데 설치 폴더에 그 이름으로 이미 무엇이 있고, 그것이 새 파일과
+/// 같은 내용의 보통 파일이 아니면 사용자가 둔 것으로 본다. 덮어쓰면 2단계가 `.pcdeck-old` 로 옮긴 뒤 4단계가 지워 되돌릴 수 없게 잃으므로,
+/// 그 이름은 쓰지도 목록에 올리지도 않는다(목록 밖이라 제거도 건드리지 않음). 옮겨 두는 대신 건너뛰는 이유: 사용자 파일을 제자리에 그대로 두는
+/// 쪽이 이름이 바뀌어 찾지 못하게 되는 쪽보다 안전하고, 문서는 없어도 앱 동작에 지장이 없다. 실행 파일 셋은 늘 바꾼다(앱 자체).
+/// 목록이 없거나 읽지 못하면 어떤 문서 이름도 목록에 없는 것으로 본다(덮어쓰지 않는 쪽).
+fn user_documents(dir: &Path, manifest_bytes: Option<&[u8]>, files: &[NewFile]) -> Vec<&'static str> {
+    let listed: Vec<&str> = manifest_bytes.and_then(|b| manifest::parse(b).ok()).map(|m| m.files.iter().map(|e| e.name).collect()).unwrap_or_default();
+    let mut kept = Vec::new();
+    for f in files {
+        if [APP_EXE, HOOK_EXE, SETUP_EXE].contains(&f.name) || listed.contains(&f.name) {
+            continue;
+        }
+        let p = dir.join(f.name);
+        let same = match fsops::kind(&p) {
+            Ok(Kind::Missing) => continue,
+            Ok(Kind::File) => fsops::hash_file(&p).is_ok_and(|h| h == f.sha256),
+            _ => false,
+        };
+        if !same {
+            line(format!("install user_file_kept name={}", f.name));
+            kept.push(f.name);
+        }
+    }
+    kept
+}
+
+fn write_uninstall_entry(t: &Target, files: &[&NewFile], opts: &Opts) -> Result<(), u32> {
     let dir = t.install_dir.display().to_string();
     let kib = files.iter().map(|f| f.bytes.len() as u64).sum::<u64>().div_ceil(1024);
     reg::set_values(
@@ -282,7 +316,43 @@ fn write_uninstall_entry(t: &Target, files: &[NewFile], opts: &Opts) -> Result<(
             ("NoRepair", Val::Dword(1)),
             ("InstallDate", Val::Sz(opts.install_date.clone())),
         ],
-    )
+    )?;
+    // 시험 주입은 값을 다 쓴 **뒤에** 실패를 낸다 — 되돌림(`reg::restore`)이 실제로 바뀐 값을 되돌리는지 보게
+    #[cfg(all(test, feature = "test-root"))]
+    if take_fault(Fault::Registry) {
+        return Err(FAULT_CODE);
+    }
+    Ok(())
+}
+
+/// 시험 전용 실패 주입(R-045 — 목록·제거 항목 단계의 되돌림 경로 시험). 시험 빌드에만 있다(운영·시험 기능 빌드 모두 없음).
+/// 스레드마다 따로라 나란히 도는 다른 시험에 새지 않고, 한 번 쓰이면 꺼진다.
+#[cfg(all(test, feature = "test-root"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// 3단계 첫 목록 쓰기가 아무것도 쓰지 못하고 실패
+    Manifest,
+    /// 제거 항목 값을 다 쓴 뒤 실패
+    Registry,
+}
+
+#[cfg(all(test, feature = "test-root"))]
+const FAULT_CODE: u32 = 5;
+
+#[cfg(all(test, feature = "test-root"))]
+thread_local! {
+    pub(crate) static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, feature = "test-root"))]
+fn take_fault(f: Fault) -> bool {
+    FAULT.with(|c| {
+        let hit = c.get() == Some(f);
+        if hit {
+            c.set(None);
+        }
+        hit
+    })
 }
 
 /// 임시 파일에 쓴 뒤 원자 교체(`[R-11]`).
@@ -313,7 +383,7 @@ fn restore_manifest(dir: &Path, old: Option<&[u8]>) {
 }
 
 /// 이름 바꾸기 되돌리기(역순) + 남은 `.pcdeck-new` 정리.
-fn rollback(dir: &Path, swaps: &[Swap], files: &[NewFile]) {
+fn rollback(dir: &Path, swaps: &[Swap], files: &[&NewFile]) {
     for s in swaps.iter().rev() {
         let cur = dir.join(s.name);
         if s.placed {
@@ -328,7 +398,7 @@ fn rollback(dir: &Path, swaps: &[Swap], files: &[NewFile]) {
     cleanup_new(dir, files);
 }
 
-fn cleanup_new(dir: &Path, files: &[NewFile]) {
+fn cleanup_new(dir: &Path, files: &[&NewFile]) {
     for f in files {
         let r = fsops::remove_file_checked(&dir.join(manifest::new_name(f.name)), None);
         if r != Removed::Missing {
@@ -338,7 +408,7 @@ fn cleanup_new(dir: &Path, files: &[NewFile]) {
 }
 
 /// 설치할 파일 셋: 담긴 앱 파일 둘 + 설치기 자신(제거용 사본 — 지금 실행 중인 파일 내용을 읽어 해시 계산) + 면책·개인정보·이용 조건
-/// 문서 셋(R13 T-B5 — **설치할 때의 언어** 판, `docs.rs`). 문서는 설치 목록에 올라가므로 제거 때 SHA-256 이 같을 때만 지운다.
+/// 문서 셋과 `LICENSE.txt`(R13 T-B5 · R-044 — **설치할 때의 언어** 판, `docs.rs`). 문서는 설치 목록에 올라가므로 제거 때 SHA-256 이 같을 때만 지운다.
 pub fn payload_files(embedded: &[crate::payload::Embedded; 2], lang: crate::lang::Lang) -> Result<Vec<NewFile>, u32> {
     let mut v: Vec<NewFile> =
         embedded.iter().map(|e| NewFile { name: e.name, bytes: e.bytes.to_vec(), sha256: e.sha256.to_owned() }).collect();
@@ -350,7 +420,7 @@ pub fn payload_files(embedded: &[crate::payload::Embedded; 2], lang: crate::lang
         let sha256 = crate::sha256::hex_of(&bytes);
         v.push(NewFile { name, bytes, sha256 });
     }
-    debug_assert!(v.iter().map(|f| f.name).eq([APP_EXE, HOOK_EXE, SETUP_EXE].into_iter().chain(crate::docs::NAMES)));
+    debug_assert!(v.iter().map(|f| f.name).eq([APP_EXE, HOOK_EXE, SETUP_EXE].into_iter().chain(crate::docs::NAMES).chain([crate::docs::LICENSE_NAME])));
     Ok(v)
 }
 
@@ -480,9 +550,9 @@ pub(crate) mod tests {
         drop_reg(&t);
     }
 
-    /// R13 T-B5: 설치할 파일 셋 = 앱 둘 + 설치기 + 문서 셋(그 언어 판), 해시가 바이트와 맞다.
+    /// R13 T-B5 · R-044: 설치할 파일 셋 = 앱 둘 + 설치기 + 문서 셋 + `LICENSE.txt`(그 언어 판), 해시가 바이트와 맞다.
     #[test]
-    fn payload_files_carry_the_three_documents_in_the_install_language() {
+    fn payload_files_carry_the_documents_and_license_in_the_install_language() {
         use crate::lang::Lang;
         use crate::payload::Embedded;
         let h = |b: &[u8]| crate::sha256::hex_of(b);
@@ -493,20 +563,24 @@ pub(crate) mod tests {
         for lang in [Lang::Ko, Lang::En] {
             let v = payload_files(&pair, lang).unwrap();
             let names: Vec<&str> = v.iter().map(|f| f.name).collect();
-            assert_eq!(names, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"]);
+            assert_eq!(names, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", "LICENSE.txt"]);
             for f in &v {
                 assert_eq!(f.sha256, h(&f.bytes), "{}", f.name);
             }
             let disclaimer = &v[3];
             assert_eq!(disclaimer.bytes, crate::docs::file_bytes(lang, 0));
+            let license = &v[6];
+            assert_eq!(license.bytes, crate::docs::license_bytes(lang));
+            assert!(license.bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "LICENSE.txt 는 BOM 으로 시작");
         }
         // 두 언어 판은 내용이 다르다
         let ko = payload_files(&pair, Lang::Ko).unwrap();
         let en = payload_files(&pair, Lang::En).unwrap();
         assert_ne!(ko[3].bytes, en[3].bytes);
+        assert_ne!(ko[6].bytes, en[6].bytes, "LICENSE.txt 머리 안내가 설치 언어 판");
     }
 
-    /// 문서 셋을 설치하면 설치 폴더에 풀리고 설치 목록에 오르며, 업데이트 때 다른 언어 판으로 바뀌어도 `.pcdeck-old`·`.pcdeck-new` 가 남지 않는다.
+    /// 문서 셋과 `LICENSE.txt` 를 설치하면 설치 폴더에 풀리고 설치 목록에 오르며, 업데이트 때 다른 언어 판으로 바뀌어도 `.pcdeck-old`·`.pcdeck-new` 가 남지 않는다.
     #[test]
     fn documents_are_installed_listed_and_replaced_on_update() {
         use crate::lang::Lang;
@@ -520,7 +594,7 @@ pub(crate) mod tests {
         run(&t, &mk(b"1", Lang::Ko), &opts(Mode::Fresh, Version(0, 1, 0))).unwrap();
         let m = manifest::parse(&std::fs::read(t.manifest_path()).unwrap()).unwrap();
         let listed: Vec<&str> = m.files.iter().map(|e| e.name).collect();
-        assert_eq!(listed, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"]);
+        assert_eq!(listed, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", "LICENSE.txt"]);
         for (n, b) in crate::docs::files(Lang::Ko) {
             assert_eq!(std::fs::read(t.install_dir.join(n)).unwrap(), b, "{n}");
         }
@@ -531,7 +605,153 @@ pub(crate) mod tests {
         }
         let names: Vec<String> = std::fs::read_dir(&t.install_dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(names.iter().all(|n| !n.ends_with(".pcdeck-old") && !n.ends_with(".pcdeck-new")), "{names:?}");
-        assert_eq!(names.len(), 7, "실행 파일 셋 + 문서 셋 + 목록: {names:?}");
+        assert_eq!(names.len(), 8, "실행 파일 셋 + 문서 셋 + LICENSE.txt + 목록: {names:?}");
+        drop_reg(&t);
+    }
+
+    /// R-044: 옛 설치(설치 폴더 파일 일곱 = 실행 파일 셋 + 문서 셋 + 목록, `LICENSE.txt` 없음)를 새 설치기가 읽어 업데이트하면 `LICENSE.txt` 가 새로
+    /// 풀리고 목록에 오르며, 옛 파일은 그대로 새 판으로 바뀐다(`.pcdeck-old`·`.pcdeck-new` 0).
+    #[test]
+    fn update_from_an_old_seven_file_install_adds_the_license() {
+        use crate::lang::Lang;
+        let (_d, t) = place("old7");
+        let mk = |tag: &[u8], with_license: bool| {
+            let mut v = vec![file(APP_EXE, &[tag, b"-app"].concat()), file(HOOK_EXE, &[tag, b"-hook"].concat()), file(SETUP_EXE, &[tag, b"-setup"].concat())];
+            v.extend(crate::docs::files(Lang::Ko).into_iter().filter(|(n, _)| with_license || *n != crate::docs::LICENSE_NAME).map(|(n, b)| file(n, &b)));
+            v
+        };
+        let old = mk(b"1", false);
+        assert_eq!(old.len(), 6, "옛 설치가 담는 파일 = 실행 파일 셋 + 문서 셋(설치 목록 자신은 따로 쓴다)");
+        run(&t, &old, &opts(Mode::Fresh, Version(0, 1, 0))).unwrap();
+        let m = manifest::parse(&std::fs::read(t.manifest_path()).unwrap()).unwrap();
+        assert_eq!(m.files.len(), 6);
+        assert!(!t.install_dir.join("LICENSE.txt").exists());
+
+        run(&t, &mk(b"2", true), &opts(Mode::Update, Version(0, 2, 0))).unwrap();
+        let m = manifest::parse(&std::fs::read(t.manifest_path()).unwrap()).unwrap();
+        let listed: Vec<&str> = m.files.iter().map(|e| e.name).collect();
+        assert_eq!(listed, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt", "LICENSE.txt"]);
+        assert_eq!(std::fs::read(t.install_dir.join("LICENSE.txt")).unwrap(), crate::docs::license_bytes(Lang::Ko));
+        assert_eq!(std::fs::read(t.install_dir.join(APP_EXE)).unwrap(), b"2-app");
+        let names: Vec<String> = std::fs::read_dir(&t.install_dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.ends_with(".pcdeck-old") && !n.ends_with(".pcdeck-new")), "{names:?}");
+        assert_eq!(names.len(), 8, "{names:?}");
+        assert_eq!(detect(&t).version, Some(Version(0, 2, 0)));
+        drop_reg(&t);
+    }
+
+    fn listing(t: &Target) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(&t.install_dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    fn arm(f: Fault) {
+        FAULT.with(|c| c.set(Some(f)));
+    }
+
+    fn fault_was_used() -> bool {
+        FAULT.with(|c| c.get()).is_none()
+    }
+
+    /// R-045: 처음 설치에서 제거 항목 값을 다 쓴 뒤 실패 → 레지스트리(없던 키)·목록(없던 파일 — `restore_manifest` 의 '없었으면 지움')·
+    /// 설치 파일이 모두 없던 상태로 돌아간다. 자동 시작 값도 만들지 않는다.
+    #[test]
+    fn registry_failure_on_fresh_install_leaves_nothing_behind() {
+        let (_d, t) = place("regfail-fresh");
+        arm(Fault::Registry);
+        let err = run(&t, &[file(APP_EXE, b"a1"), file(HOOK_EXE, b"h1"), file(SETUP_EXE, b"s1")], &opts(Mode::Fresh, Version(0, 1, 0)))
+            .unwrap_err();
+        assert!(fault_was_used());
+        assert!(matches!(err, InstallError::Registry(_)), "{err:?}");
+        assert_eq!(listing(&t), Vec::<String>::new(), "설치 파일·목록·.pcdeck-new·.pcdeck-old 0");
+        for name in ["DisplayName", "DisplayVersion", "UninstallString", "InstallLocation"] {
+            assert_eq!(reg::get_sz(&t.uninstall_key, name).unwrap(), None, "{name} 가 남았다");
+        }
+        assert_eq!(reg::get_sz(&t.run_key, reg::RUN_VALUE).unwrap(), None, "자동 시작 값도 만들지 않는다");
+        assert_eq!(detect(&t), Installed { version: None, manifest_bytes: None });
+        drop_reg(&t);
+    }
+
+    /// 업데이트가 3단계에서 실패했을 때 옛 설치(v1)가 바이트 그대로인지 본다.
+    fn v1_intact(t: &Target, manifest_before: &[u8]) {
+        assert_eq!(std::fs::read(t.install_dir.join(APP_EXE)).unwrap(), b"a1");
+        assert_eq!(std::fs::read(t.install_dir.join(HOOK_EXE)).unwrap(), b"h1");
+        assert_eq!(std::fs::read(t.install_dir.join(SETUP_EXE)).unwrap(), b"s1");
+        assert_eq!(std::fs::read(t.manifest_path()).unwrap(), manifest_before, "목록 바이트가 업데이트 전과 같다"); // text-exempt: 시험 단언 메시지(화면 문구 아님)
+        assert_eq!(reg::get_sz(&t.uninstall_key, "DisplayVersion").unwrap().as_deref(), Some("0.1.0"));
+        assert_eq!(detect(&t).version, Some(Version(0, 1, 0)));
+        let names = listing(t);
+        assert!(names.iter().all(|n| !n.ends_with(".pcdeck-old") && !n.ends_with(".pcdeck-new")), "{names:?}");
+        assert_eq!(names.len(), 4, "실행 파일 셋 + 목록: {names:?}"); // text-exempt: 시험 단언 메시지(화면 문구 아님)
+    }
+
+    fn v1_installed(tag: &str) -> (Place, Target, Vec<u8>) {
+        let (d, t) = place(tag);
+        run(&t, &[file(APP_EXE, b"a1"), file(HOOK_EXE, b"h1"), file(SETUP_EXE, b"s1")], &opts(Mode::Fresh, Version(0, 1, 0))).unwrap();
+        let before = std::fs::read(t.manifest_path()).unwrap();
+        (d, t, before)
+    }
+
+    fn v2_files() -> Vec<NewFile> {
+        vec![file(APP_EXE, b"a2"), file(HOOK_EXE, b"h2"), file(SETUP_EXE, b"s2")]
+    }
+
+    /// R-045: 업데이트 중 제거 항목 값을 다 쓴 뒤 실패 → 파일(이름 바꾸기 되돌림)·목록(옛 바이트 다시 씀)·레지스트리(사본대로) 세 겹이 모두
+    /// 업데이트 전으로.
+    #[test]
+    fn registry_failure_on_update_restores_files_list_and_registry() {
+        let (_d, t, before) = v1_installed("regfail-update");
+        arm(Fault::Registry);
+        let err = run(&t, &v2_files(), &opts(Mode::Update, Version(0, 2, 0))).unwrap_err();
+        assert!(fault_was_used());
+        assert!(matches!(err, InstallError::Registry(_)), "{err:?}");
+        v1_intact(&t, &before);
+        drop_reg(&t);
+    }
+
+    /// R-045: 업데이트 중 첫 목록 쓰기 실패 → 파일 되돌림, 목록·레지스트리는 손대지 않은 그대로.
+    #[test]
+    fn manifest_failure_on_update_rolls_back_files() {
+        let (_d, t, before) = v1_installed("manfail-update");
+        arm(Fault::Manifest);
+        let err = run(&t, &v2_files(), &opts(Mode::Update, Version(0, 2, 0))).unwrap_err();
+        assert!(fault_was_used());
+        assert!(matches!(err, InstallError::Manifest(_)), "{err:?}");
+        v1_intact(&t, &before);
+        drop_reg(&t);
+    }
+
+    /// R-045 CR1: 옛 목록에 없는 문서 이름으로 사용자가 둔 파일(내용이 우리 파일과 다름)은 업데이트가 덮어쓰지도(`.pcdeck-old` 로 옮긴 뒤 지우게
+    /// 됨) 목록에 올리지도 않는다 — 그 이름은 이번 설치에서 건너뛴다. 내용이 우리 파일과 같으면 그대로 받아 목록에 올린다.
+    #[test]
+    fn update_keeps_a_user_file_under_an_unlisted_document_name() {
+        use crate::lang::Lang;
+        let (_d, t) = place("userdoc");
+        let exes = |tag: &[u8]| vec![file(APP_EXE, &[tag, b"-app"].concat()), file(HOOK_EXE, &[tag, b"-hook"].concat()), file(SETUP_EXE, &[tag, b"-setup"].concat())];
+        // 옛 설치 = 실행 파일 셋뿐(문서를 담기 전 판)
+        run(&t, &exes(b"1"), &opts(Mode::Fresh, Version(0, 1, 0))).unwrap();
+        let mine = b"my own license notes - not from pcdeck".to_vec();
+        std::fs::write(t.install_dir.join("LICENSE.txt"), &mine).unwrap();
+        let docs = crate::docs::files(Lang::Ko);
+        let terms = docs.iter().find(|(n, _)| *n == "TERMS.txt").unwrap().1.clone();
+        std::fs::write(t.install_dir.join("TERMS.txt"), &terms).unwrap();
+
+        let mut new = exes(b"2");
+        new.extend(docs.iter().map(|(n, b)| file(n, b)));
+        run(&t, &new, &opts(Mode::Update, Version(0, 2, 0))).unwrap();
+
+        assert_eq!(std::fs::read(t.install_dir.join("LICENSE.txt")).unwrap(), mine, "사용자 파일 바이트가 그대로 남는다");
+        assert_eq!(std::fs::read(t.install_dir.join("TERMS.txt")).unwrap(), terms);
+        let m = manifest::parse(&std::fs::read(t.manifest_path()).unwrap()).unwrap();
+        let listed: Vec<&str> = m.files.iter().map(|e| e.name).collect();
+        assert_eq!(listed, [APP_EXE, HOOK_EXE, SETUP_EXE, "DISCLAIMER.txt", "PRIVACY.txt", "TERMS.txt"], "사용자 파일은 목록에 없다");
+        assert_eq!(std::fs::read(t.install_dir.join(APP_EXE)).unwrap(), b"2-app");
+        let names = listing(&t);
+        assert!(names.iter().all(|n| !n.ends_with(".pcdeck-old") && !n.ends_with(".pcdeck-new")), "{names:?}");
+        assert_eq!(names.len(), 8, "실행 파일 셋 + 문서 셋 + 사용자 LICENSE.txt + 목록: {names:?}");
+        assert!(crate::log::lines().iter().any(|l| l == "install user_file_kept name=LICENSE.txt"));
+        assert_eq!(detect(&t).version, Some(Version(0, 2, 0)));
         drop_reg(&t);
     }
 

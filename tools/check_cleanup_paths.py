@@ -129,6 +129,10 @@ ALLOWED = [
     ("fs::copy", "crates/pcdeck-core/tests/optimize_real_recheck.rs", 1, "시험 도우미 — 위와 같음(재확인 시험)"),
     ("fs::copy", "crates/pcdeck-core/tests/protect.rs", 1, "시험 도우미 — 하드 링크가 안 될 때 시험용 보호 대상 실행 파일 복사 폴백"),
     ("fs::copy", "crates/pcdeck-core/tests/optimize_real_protect.rs", 1, "시험 도우미 — 위와 같음(보호 목록 시험)"),
+    ("fs::rename", "crates/pcdeck-core/tests/storage_quarantine.rs", 1,
+     "R-045 G3 지적 6 시험 — 원본 정리 도중 사용자가 시험 트리 안 파일을 항목 폴더로 옮겨 넣는 동작을 흉내(옮긴 파일이 남는지 확인). CTO 결정 2026-12-11"),
+    ("fs::copy", "crates/pcdeck-core/tests/storage_quarantine.rs", 1,
+     "R-045 G3 지적 6 시험 — 위와 같은 시점에 시험 트리 안 파일을 복사해 넣는 동작을 흉내(복사한 파일이 남는지 확인). CTO 결정 2026-12-11"),
     # --- R6 S4 업데이트 설치 파일(SPEC-R6 §4.6 `[M-6]` `[R-5]`) — 한 파일(update/files.rs), 건수 고정. CTO 결정 2026-11-20 [위임] SPEC-R6 §4.6 ---
     ("delete", S + "update/files.rs", 1,
      "R6 S4 SPEC-R6 §4.6 업데이트 폴더(데이터 폴더\\updates\\) 정리 — 비재귀·이름 `pcdeck-setup-<x.y.z>.exe(.part)` 이고 재분석 지점 아닌 "

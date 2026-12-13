@@ -60,8 +60,9 @@
       return;
     }
     if (entry.key === 'bar_monitor') {
+      const changed = savedMonitor !== entry.value;
       savedMonitor = entry.value;
-      renderMonitors();
+      renderMonitors(changed);
       return;
     }
     const el = $('in-' + entry.key);
@@ -149,32 +150,40 @@
 
   /** 목록 다시 그리기 — "주 모니터" 는 늘 맨 위. 가상 숨기기가 켜져 있어도 지금 고른 모니터는 남긴다. 저장된 모니터가 목록에 없으면
       "디스플레이 N · 연결 안 됨"(목록을 못 읽었으면 그냥 "디스플레이 N"). */
-  function renderMonitors() {
+  // 마지막으로 그린 선택지·저장값·안내의 서명 — 같으면 5초 갱신이 칸을 건드리지 않는다(펼쳐 둔 목록이 닫히거나 강조가 되돌아가지 않게)
+  let monitorsSig = '';
+
+  /** force = 사용자가 바꾼 것(가상 숨기기·저장값 변경)이라 칸에 있어도 다시 그린다. 주기 갱신(force 아님)은 서명이 같거나
+      사용자가 그 칸에 있으면 건너뛴다 — 칸을 떠난 뒤 다음 갱신에서 그린다. 서명에 글자가 들어가므로 언어가 바뀌어도 다시 그린다. */
+  function renderMonitors(force) {
     const sel = $('in-bar_monitor');
     if (!sel) return;
     const hideVirtual = $('bar-hide-virtual').checked;
-    while (sel.firstChild) sel.removeChild(sel.firstChild);
-    const add = (value, text) => {
-      const o = document.createElement('option');
-      o.value = value;
-      o.textContent = text;
-      sel.appendChild(o);
-    };
-    add(MONITOR_PRIMARY, t('monitor_primary'));
+    const items = [[MONITOR_PRIMARY, t('monitor_primary')]];
     let present = savedMonitor === MONITOR_PRIMARY;
     (monitorList || []).forEach((m) => {
       if (m.id === savedMonitor) present = true;
       if (hideVirtual && m.virtual && m.id !== savedMonitor) return;
-      add(m.id, monitorLabel(m));
+      items.push([m.id, monitorLabel(m)]);
     });
     if (!present) {
       const n = displayNumber(savedMonitor);
-      add(savedMonitor, t('monitor_display', { n: n === null ? '?' : n }) + (monitorList ? ' · ' + t('monitor_disconnected') : ''));
+      items.push([savedMonitor, t('monitor_display', { n: n === null ? '?' : n }) + (monitorList ? ' · ' + t('monitor_disconnected') : '')]);
     }
-    sel.value = savedMonitor;
     let note = '';
     if (monitorList === null) note = t('note_list_failed');
     else if (!present) note = t('note_fell_back');
+    const sig = JSON.stringify([items, savedMonitor, note]);
+    if (force !== true && (sig === monitorsSig || document.activeElement === sel)) return;
+    monitorsSig = sig;
+    while (sel.firstChild) sel.removeChild(sel.firstChild);
+    items.forEach(([value, text]) => {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = text;
+      sel.appendChild(o);
+    });
+    sel.value = savedMonitor;
     $('bar-monitor-note').textContent = note;
   }
 
@@ -266,7 +275,7 @@
       savedMonitor = ev.target.value;
       save('bar_monitor', ev.target.value);
     });
-    $('bar-hide-virtual').addEventListener('change', renderMonitors);
+    $('bar-hide-virtual').addEventListener('change', () => renderMonitors(true));
     $('btn-safe-clear').addEventListener('click', clearSafeMode);
   }
 

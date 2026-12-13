@@ -89,17 +89,63 @@ pub fn install(ctx: &Ctx, mode: Mode, autostart: bool, progress: &dyn Fn(String)
 
 /// `/update <버전>` — 버전 일치는 시작할 때 확인했다(`main`). 다운그레이드면 4.
 pub fn update(ctx: &Ctx, progress: &dyn Fn(String)) -> Outcome {
+    update_with(ctx, progress, restart_if_gone)
+}
+
+/// [`update`] 본체 — 실패 뒤 옛 앱 다시 시작을 시험이 바꿔 끼울 수 있게 함수로 받는다.
+fn update_with(ctx: &Ctx, progress: &dyn Fn(String), restart: impl Fn(&Target) -> Restart) -> Outcome {
     let installed = install::detect(&ctx.target).version;
     let mode = install::mode_for(installed, ctx.version);
     line(format!("flow update mode={mode:?}"));
-    if mode == Mode::Downgrade {
-        return failed(&[&text::status_downgrade(&installed.map(|v| v.to_string()).unwrap_or_default())], 4);
+    let failure = if mode == Mode::Downgrade {
+        failed(&[&text::status_downgrade(&installed.map(|v| v.to_string()).unwrap_or_default())], 4)
+    } else {
+        match install_core(ctx, mode, false, progress) {
+            Ok(_) => {
+                start_app(&ctx.target);
+                return Outcome::Updated;
+            }
+            Err(o) => o,
+        }
+    };
+    // 실패 갈래(다운그레이드 거부·설치 단계 실패 — 되돌림은 끝났다): 설치돼 있던 앱을 다시 띄우고, 띄웠을 때만 화면에 한 줄
+    let restarted = restart(&ctx.target) == Restart::Started(true);
+    match failure {
+        Outcome::Failed { mut lines, code } => {
+            if restarted {
+                lines.push(text::UPDATE_RESTARTED.get().to_owned());
+            }
+            Outcome::Failed { lines, code }
+        }
+        other => other,
     }
-    if let Err(o) = install_core(ctx, mode, false, progress) {
-        return o;
-    }
-    start_app(&ctx.target);
-    Outcome::Updated
+}
+
+/// 업데이트 실패 뒤 옛 앱 다시 시작의 결과.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    /// 설치 폴더에 앱 파일이 없다(시작할 것이 없음)
+    NoApp,
+    /// 앱이 아직 실행 중이다(닫기 실패 등 — 두 번째 사본을 띄우지 않는다)
+    Running,
+    /// 시작을 시도했다(성공 여부)
+    Started(bool),
+}
+
+/// 업데이트(`/update`)가 실패로 끝났을 때 설치돼 있던 pcdeck 을 다시 띄운다(R-045). 앱은 설치기를 띄운 뒤 결과를 기다리지 않고 스스로
+/// 끝났으므로, 그대로 두면 상단 막대가 사라진 채 남는다. 실패 갈래는 옛 파일을 되돌려 두었다(`install::run` 의 되돌림) — 그 파일을 띄운다.
+/// 설치 폴더에 앱 파일이 있고 실행 중이 아닐 때만. 부르는 쪽 조건: 설치기 토큰 검사를 통과했고(상승 권한으로 띄우지 않게) 설치기 잠금을
+/// 쥐고 있다(다른 설치기와 겹치지 않게).
+pub fn restart_if_gone(t: &Target) -> Restart {
+    let r = if !matches!(crate::fsops::kind(&t.app_exe()), Ok(crate::fsops::Kind::File)) {
+        Restart::NoApp
+    } else if proc::mutex_exists(&t.mutex_name()) {
+        Restart::Running
+    } else {
+        Restart::Started(proc::spawn(&t.app_exe(), &t.app_start_args(), app_spawn_opts(t)).is_ok())
+    };
+    line(format!("update_failed restart_old_app result={r:?}"));
+    r
 }
 
 /// 새 `pcdeck.exe` 시작(§2.6 규칙 — 절대 경로·따옴표). 실패는 기록만(설치는 끝났다).
@@ -272,6 +318,68 @@ mod tests {
             other => panic!("끝난 부모면 진행해야 한다: {other:?}"),
         }
         assert!(!ctx.target.install_dir.join(APP_EXE).exists());
+        drop_reg(&ctx.target);
+    }
+
+    fn lines_of(o: &Outcome) -> Vec<String> {
+        match o {
+            Outcome::Failed { lines, .. } => lines.clone(),
+            other => panic!("실패여야 한다: {other:?}"),
+        }
+    }
+
+    /// R-045: 앱은 설치기를 띄운 뒤 스스로 끝났다 — 업데이트가 실패하면(담긴 파일 없음 = 설치 단계 실패, 다운그레이드) 설치돼 있던 앱을 다시
+    /// 시작하고, 시작했을 때만 실패 화면에 그 한 줄을 더한다. 설치 폴더는 그대로.
+    #[test]
+    fn failed_update_restarts_the_old_app() {
+        let _g = crate::lang::test_lock();
+        let (_d, mut ctx) = installed("f-upd-fail");
+        let restarted = text::UPDATE_RESTARTED.get().to_owned();
+        let calls = std::cell::Cell::new(0);
+        let count = |r: Restart| {
+            let calls = &calls;
+            move |_: &Target| {
+                calls.set(calls.get() + 1);
+                r
+            }
+        };
+        // 높은 버전 업데이트 — 담긴 파일 없음(Err) → 설치 단계 실패
+        ctx.version = Version(0, 2, 0);
+        let o = update_with(&ctx, &|_| {}, count(Restart::Started(true)));
+        assert_eq!((code_of(&o), calls.get()), (2, 1));
+        assert_eq!(lines_of(&o).last(), Some(&restarted), "{o:?}");
+        // 시작하지 못했거나 앱이 이미 돌면 그 줄은 없다(부르기는 한다)
+        for r in [Restart::Started(false), Restart::Running, Restart::NoApp] {
+            let o = update_with(&ctx, &|_| {}, count(r));
+            assert_eq!(code_of(&o), 2);
+            assert!(!lines_of(&o).contains(&restarted), "{r:?} {o:?}");
+        }
+        assert_eq!(calls.get(), 4);
+        // 다운그레이드(4)도 다시 시작
+        ctx.version = Version(0, 0, 9);
+        let o = update_with(&ctx, &|_| {}, count(Restart::Started(true)));
+        assert_eq!((code_of(&o), calls.get()), (4, 5));
+        assert_eq!(lines_of(&o).last(), Some(&restarted));
+        untouched(&ctx.target);
+        drop_reg(&ctx.target);
+    }
+
+    /// R-045: 다시 시작은 설치 폴더에 앱 파일이 있고 앱 뮤텍스가 없을 때만 시도한다.
+    #[test]
+    fn restart_only_when_app_present_and_not_running() {
+        use windows::Win32::System::Threading::CreateMutexW;
+        use windows::core::PCWSTR;
+        let (_d, ctx) = installed("f-restart");
+        let t = &ctx.target;
+        let name: Vec<u16> = t.mutex_name().encode_utf16().chain([0]).collect();
+        let held = proc::Owned(unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }.unwrap());
+        assert_eq!(restart_if_gone(t), Restart::Running, "실행 중이면 두 번째 사본을 띄우지 않는다");
+        drop(held);
+        // 시험 앱 파일은 실행 파일 모양이 아니라 시작 시도는 실패한다(시험이 프로그램을 띄우지 않는다)
+        assert_eq!(restart_if_gone(t), Restart::Started(false));
+        crate::fsops::rename(&t.app_exe(), &t.install_dir.join("moved-away")).unwrap(); // 이동은 설치기 허용 위치(fsops.rs)로
+        assert_eq!(restart_if_gone(t), Restart::NoApp);
+        assert!(crate::log::lines().iter().any(|l| l == "update_failed restart_old_app result=NoApp"));
         drop_reg(&ctx.target);
     }
 

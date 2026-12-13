@@ -21,6 +21,7 @@
 //! 내장 카탈로그를, 기능이 없는 빌드는 아무것도 읽지도 쓰지도 않는 뒷단([`AppBackend::Inert`])과 빈 카탈로그를 쓴다. 운영 결과물에는 가짜 뒷단이
 //! 컴파일되지 않는다(`cfg`).
 
+use super::job_util::log_short as short;
 use crate::app;
 use pcdeck_core::db::Database;
 use pcdeck_core::error::{CoreError, ErrorCode};
@@ -263,11 +264,6 @@ pub fn check_drift(cursor: Option<String>) -> Result<Option<pcdeck_core::winset:
 pub(super) fn with_test_engine<R>(f: impl FnOnce(&Engine<AppBackend>, &DataHome) -> R) -> Option<R> {
     let inst = installed()?;
     Some(f(inst.service.engine(), &inst.home))
-}
-
-/// 오류 글자는 기록에 한 줄·짧게(제어 문자 없이).
-fn short(s: &str) -> String {
-    s.chars().take(60).filter(|c| !c.is_control()).collect()
 }
 
 /// 시험: 서비스 자리를 이 엔진·데이터 폴더로 채운다(`None` 이면 비운다). 시험끼리는 [`test_lock`] 으로 줄 세운다.

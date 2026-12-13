@@ -18,12 +18,12 @@ use std::path::{Path, PathBuf};
 
 const NOW: i64 = 1_795_134_600_000;
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+#[path = "common/design_docs.rs"]
+mod design_docs;
 
-fn doc(rel: &str) -> String {
-    std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+/// 내부 설계 문서 읽기 — 공개 소스 트리(내부 설계 문서 폴더 없음)에서는 `None`, 시험이 문서 대조만 건너뛴다(`common/design_docs.rs`).
+fn doc(rel: &str) -> Option<String> {
+    design_docs::read(rel)
 }
 
 fn alias(s: &str) -> Alias {
@@ -37,8 +37,8 @@ fn out_dir(name: &str) -> PathBuf {
 }
 
 /// 04 §8.2 표의 첫 칸에서 백틱 이름(소문자·숫자·밑줄만 — `[v1.1]` 같은 표시는 뺀다).
-fn doc_field_names() -> BTreeSet<String> {
-    let d = doc("docs/plan/04-metrics.md");
+fn doc_field_names() -> Option<BTreeSet<String>> {
+    let d = doc("docs/plan/04-metrics.md")?;
     let start = d.find("### 8.2 요약 내보내기 파일").expect("04 §8.2");
     let end = d[start..].find("**담지 않는 것**").map(|i| start + i).expect("담지 않는 것");
     let mut names = BTreeSet::new();
@@ -50,18 +50,20 @@ fn doc_field_names() -> BTreeSet<String> {
             }
         }
     }
-    names
+    Some(names)
 }
 
 #[test]
 fn code_table_field_names_equal_the_04_section_8_2_list() {
-    let doc_names = doc_field_names();
-    assert!(doc_names.len() >= 40, "04 표를 읽지 못했다: {doc_names:?}");
     let code_names: BTreeSet<String> = fields::names(FIELDS).into_iter().map(str::to_owned).collect();
     assert_eq!(code_names.len(), fields::names(FIELDS).len(), "허용 목록에 같은 이름이 두 번");
-    let only_code: Vec<_> = code_names.difference(&doc_names).collect();
-    let only_doc: Vec<_> = doc_names.difference(&code_names).collect();
-    assert!(only_code.is_empty() && only_doc.is_empty(), "코드에만 {only_code:?} · 04 에만 {only_doc:?}");
+    // 04 문서 대조 — 공개 소스 트리에서는 이 부분만 건너뛰고 아래 단언은 그대로 돈다
+    if let Some(doc_names) = doc_field_names() {
+        assert!(doc_names.len() >= 40, "04 표를 읽지 못했다: {doc_names:?}");
+        let only_code: Vec<_> = code_names.difference(&doc_names).collect();
+        let only_doc: Vec<_> = doc_names.difference(&code_names).collect();
+        assert!(only_code.is_empty() && only_doc.is_empty(), "코드에만 {only_code:?} · 04 에만 {only_doc:?}");
+    }
     // 어휘 표(검사기가 쓰는 모양 표)도 같은 이름
     let shape_names: BTreeSet<String> = SHAPES.iter().map(|(n, _)| (*n).to_owned()).collect();
     assert_eq!(shape_names, code_names, "어휘 모양 표와 허용 목록의 이름이 다르다");
@@ -71,7 +73,7 @@ fn code_table_field_names_equal_the_04_section_8_2_list() {
 
 #[test]
 fn texts_and_contract_match_03() {
-    let d = doc("docs/plan/03-features.md");
+    let Some(d) = doc("docs/plan/03-features.md") else { return };
     let line = d.split("**R6 S2 구현(2026-11-20, 코어+앱)**").nth(1).expect("03 의 R6 S2 줄").lines().next().unwrap();
     for w in [
         text::ALIAS_RULE, text::UNAVAILABLE, text::READ_FAILED, text::TOKEN_GONE, text::DIALOG_TITLE, text::FILTER_NAME, text::DIALOG_BUSY,
@@ -88,7 +90,7 @@ fn texts_and_contract_match_03() {
     // F-17.3 의 미리보기 안내문 = 화면이 쓰는 글자(화면 쪽 대조는 앱 시험 `assets.rs`)
     assert!(d.contains("이 파일에는 개수와 합계만 들어 있습니다. 경로·프로그램 이름·메모는 들어 있지 않습니다. 어디에도 자동으로 보내지 않습니다."));
     // 가드레일 키의 GR ID 가 04 §7.1 표에 있다
-    let m = doc("docs/plan/04-metrics.md");
+    let Some(m) = doc("docs/plan/04-metrics.md") else { return };
     for (key, _) in GUARDRAILS {
         let gr = key.split('_').next().unwrap();
         assert!(m.contains(&format!("| {gr} ")) || m.contains(&format!("| {gr} `")), "04 §7.1 에 {gr} 없음");

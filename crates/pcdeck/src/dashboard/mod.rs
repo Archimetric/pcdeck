@@ -7,7 +7,8 @@
 //! | `webview.rs` | WebView2 환경·컨트롤러 만들기, 보안 설정, 탐색 차단, 자원 응답, 웹 메시지 받기 |
 //! | `bridge.rs` | IF-09 다리(순수) — 웹 메시지 한 건을 core 명령으로 풀어 응답 문자열을 만든다 (모드 명령은 작업표로) |
 //! | `capture_view.rs` | 호스트 전용 명령 `dashboard.capture_view` — "도구 → 이 PC 정보" 화면 동안 창 캡처 제외(R12-T6, M-7 ①) |
-//! | `jobs.rs` | 모드 명령(R2)을 작업 스레드에서 돌리고 응답을 화면 스레드로 되돌린다 |
+//! | `jobs.rs` | 모드 명령(R2)을 작업 스레드에서 돌리고 응답을 화면 스레드로 되돌린다(창이 닫혀 받을 곳이 없으면 주 창이 정리) |
+//! | `job_util.rs` | 작업 모듈들이 같이 쓰는 도우미 — 기록용 짧은 오류 글자, 작업마다 DB 연결 열기(실패 기록 + `Internal`) |
 //! | `peers_job.rs` | "내 기기"(R5-T7a) — `peers.*`·`pairing.*` 를 앱의 내 기기 서비스로(작업 스레드), 대시보드가 받지 않는 명령, 열림 동안 빠른 상태 확인 |
 //! | `history_job.rs` | "나의 기록"(R7 S7) — `history.series`·`history.export_csv` 작업(자기 DB 연결), 표준 저장 대화상자(창 메시지에서), CSV 현지 시각 |
 //! | `summary_job.rs` | "요약 내보내기"(R6 S2) — `summary.preview`·`summary.export` 작업(자기 DB 연결), 미리보기 보관(1회용·5분), 저장은 `history_job.rs` 의 저장 대화상자 길 |
@@ -38,6 +39,7 @@ mod docs_plain;
 mod docs_view;
 mod history_job;
 mod host;
+mod job_util;
 mod jobs;
 mod launch;
 mod peers_job;
@@ -57,6 +59,9 @@ pub mod winset_job;
 #[cfg(any(test, feature = "test-winset"))]
 pub(crate) mod winset_inject;
 
+pub use jobs::WM_APP_DASH_JOBS;
+#[cfg(test)]
+pub(crate) use jobs::test_support as job_queue_test;
 pub use theme_ipc::push_changed as push_theme_changed;
 
 use crate::app;
@@ -75,7 +80,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic,
-    LoadCursorW, MINMAXINFO, RegisterClassW, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    LoadCursorW, MINMAXINFO, RegisterClassW, SIZE_MINIMIZED, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
     SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_SETFOCUS, WM_SIZE, WNDCLASSW,
     WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
@@ -100,6 +105,40 @@ pub(super) struct Dash {
     pub subscribed: bool,
     /// 페이지가 처음 불러진 뒤인가 (그 전에는 푸시를 보내도 받을 곳이 없다)
     pub page_ready: bool,
+    /// 페이지가 준비되기 전에 들어온 "이 탭을 보여라" 요청 중 마지막 것 — 준비되면 한 번 보낸다(그 전의 푸시는 받을 곳이 없어 사라진다)
+    pub pending_tab: Option<&'static str>,
+}
+
+impl Dash {
+    /// 이미 열린 창에 탭 요청이 왔다. 반환 = 지금 바로 푸시할 탭(페이지 준비 전이면 `None` — 마지막 요청만 남겨 둔다).
+    fn request_tab(&mut self, tab: &'static str) -> Option<&'static str> {
+        if self.page_ready {
+            return Some(tab);
+        }
+        self.pending_tab = Some(tab);
+        None
+    }
+
+    /// 페이지가 불러졌다(`NavigationCompleted`). 반환 = 준비 전에 남겨 둔 탭(한 번만 꺼낸다).
+    pub(super) fn mark_page_ready(&mut self) -> Option<&'static str> {
+        self.page_ready = true;
+        self.pending_tab.take()
+    }
+}
+
+/// 창 크기 메시지(`WM_SIZE`)에서 웹뷰에 할 일. `[문서 대조]` learn.microsoft.com ICoreWebView2Controller::put_IsVisible —
+/// "자식 창인 WebView2 는 최상위 창의 최소화·복원 메시지를 받지 못한다. 성능을 위해 앱 창이 최소화되면 IsVisible 을 FALSE,
+/// 복원되면 TRUE 로 — WM_SIZE 의 SIZE_MINIMIZED·SIZE_RESTORED 로" (숨은 페이지는 Chromium 이 작업을 줄이고 캐시를 비운다).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SizeAction {
+    /// 최소화됨 — 보이지 않게(크기는 0×0 이라 건드리지 않는다)
+    Hide,
+    /// 그 밖(복원·최대화·크기 바꿈) — 보이게 하고 창 안쪽 크기에 맞춘다
+    ShowAndFit,
+}
+
+fn size_action(wparam: usize) -> SizeAction {
+    if wparam == SIZE_MINIMIZED as usize { SizeAction::Hide } else { SizeAction::ShowAndFit }
 }
 
 thread_local! {
@@ -174,8 +213,14 @@ pub fn open_named(name: &str) {
     let tab = policy::normalize_tab(name);
     if let Some(hwnd) = DASH.with(|d| d.borrow().as_ref().map(|x| x.hwnd)) {
         bring_to_front(hwnd);
-        push_navigate(tab);
-        app::log(&format!("dashboard-open ignored (already open) → front, tab={tab}"));
+        // 페이지가 아직 준비되지 않았으면 푸시가 사라지므로 남겨 두었다가 `NavigationCompleted` 에서 보낸다
+        match with_dash(|d| d.request_tab(tab)).flatten() {
+            Some(now) => {
+                push_navigate(now);
+                app::log(&format!("dashboard-open ignored (already open) → front, tab={now}"));
+            }
+            None => app::log(&format!("dashboard-open queued (page loading) → front, tab={tab}")),
+        }
         return;
     }
     let Some(root) = ROOT.get() else {
@@ -233,7 +278,16 @@ pub fn open_named(name: &str) {
     };
     DASH.with(|d| {
         *d.borrow_mut() =
-            Some(Dash { hwnd, generation, env: None, controller: None, webview: None, subscribed: false, page_ready: false });
+            Some(Dash {
+                hwnd,
+                generation,
+                env: None,
+                controller: None,
+                webview: None,
+                subscribed: false,
+                page_ready: false,
+                pending_tab: None,
+            });
     });
     // 캡처 제외는 설정을 따른다 (F-01.14). 상태를 못 읽으면 켜는 쪽(기본값 F-D13).
     let aff = app::capture_exclude_for_new_window(hwnd);
@@ -262,7 +316,7 @@ fn bring_to_front(hwnd: HWND) {
 }
 
 /// 이미 열려 있는 페이지에 "이 탭을 보여라" 를 보낸다.
-fn push_navigate(tab: &str) {
+pub(super) fn push_navigate(tab: &str) {
     use pcdeck_core::json::{self, Value};
     let text = json::to_string(&Value::object([
         ("event", Value::from("navigate")),
@@ -358,27 +412,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_SIZE => {
             let controller = DASH.with(|d| d.borrow().as_ref().and_then(|x| x.controller.clone()));
             if let Some(c) = controller {
-                let mut rc = RECT::default();
-                let _ = unsafe { GetClientRect(hwnd, &mut rc) };
-                let _ = unsafe { c.SetBounds(rc) };
+                // 최소화 중에는 페이지를 숨겨 5초·1초 갱신과 개요 그리기가 멈추게 한다(`size_action` 문서 대조)
+                match size_action(wparam.0) {
+                    SizeAction::Hide => {
+                        let _ = unsafe { c.SetIsVisible(false) };
+                    }
+                    SizeAction::ShowAndFit => {
+                        let _ = unsafe { c.SetIsVisible(true) };
+                        let mut rc = RECT::default();
+                        let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+                        let _ = unsafe { c.SetBounds(rc) };
+                    }
+                }
             }
             LRESULT(0)
         }
         jobs::WM_DASH_REPLY => {
             // 작업 스레드가 낸 모드 명령 응답을 웹뷰를 만든 이 스레드에서 페이지로 보낸다
-            let generation = DASH.with(|d| d.borrow().as_ref().map(|x| x.generation));
-            let (texts, presets_changed) = jobs::drain(generation.unwrap_or(0));
-            for mut text in texts {
-                webview::post_to_page(&text);
-                // 보낸 응답 문자열을 지운다(코드가 든 응답일 수 있다 — R5-T8b, T8 발견 1).
-                pcdeck_core::peers::crypto::wipe_string(&mut text);
-            }
-            // Claude 연결·해제가 끝났다면 그 기록(`claude_hook_config`)을 DB 에(앱 상태는 이 스레드에서만 쓴다)
-            claude_job::flush_events();
-            if presets_changed {
-                // 대시보드에서 저장·삭제했다 — 막대·패널·트레이·트리거 감시가 새 목록을 읽는다(앱 상태 빌림 밖)
-                crate::links::modes_changed_elsewhere();
-            }
+            let generation = deliver_job_replies();
             // 나의 기록 CSV(R7 S7): 맡겨 둔 내보내기가 있으면 웹 메시지 처리 밖인 여기서 표준 저장 대화상자를 연다(WebView2 재진입 금지 —
             // `history_job.rs` 머리말). 맡긴 것이 없으면 아무 일 없음. 위에서 빌린 `DASH` 는 이미 놓았다
             history_job::on_save_dialog(generation);
@@ -423,9 +474,47 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
+/// 작업 응답 대기열을 비운다(화면 스레드, 앱 상태 빌림 밖): 지금 창 세대의 응답은 페이지로, 나머지는 지우고 버린다. 그리고
+/// Claude 연결 기록을 DB 에 쓰고, 모드 목록이 바뀌었으면 막대·패널·트레이·트리거 감시가 다시 읽게 한다. 반환 = 지금 창 세대.
+fn deliver_job_replies() -> Option<u64> {
+    deliver_job_replies_with(crate::links::modes_changed_elsewhere)
+}
+
+/// [`deliver_job_replies`] 본체 — 모드 목록이 바뀌었을 때 할 일(`on_presets_changed`)을 받는다(시험이 그 길을 지나는지 센다).
+fn deliver_job_replies_with(on_presets_changed: impl FnOnce()) -> Option<u64> {
+    let generation = DASH.with(|d| d.borrow().as_ref().map(|x| x.generation));
+    let (texts, presets_changed) = jobs::drain_for(generation);
+    for mut text in texts {
+        webview::post_to_page(&text);
+        // 보낸 응답 문자열을 지운다(코드가 든 응답일 수 있다 — R5-T8b, T8 발견 1).
+        pcdeck_core::peers::crypto::wipe_string(&mut text);
+    }
+    // Claude 연결·해제가 끝났다면 그 기록(`claude_hook_config`)을 DB 에(앱 상태는 이 스레드에서만 쓴다)
+    claude_job::flush_events();
+    if presets_changed {
+        // 대시보드에서 저장·삭제했다 — 막대·패널·트레이·트리거 감시가 새 목록을 읽는다(앱 상태 빌림 밖)
+        on_presets_changed();
+    }
+    generation
+}
+
+/// 주 창의 [`WM_APP_DASH_JOBS`]: 대시보드 창이 닫혀(또는 닫히는 중이라) 받을 곳이 없던 작업 응답을 정리한다
+/// (주 창 처리기는 앱 상태가 빌려져 있으면 다시 게시하므로 여기서는 빌림 밖이다).
+pub fn on_orphan_job_replies() {
+    deliver_job_replies();
+}
+
 /// 창이 파괴될 때: 상태를 먼저 꺼내고(재진입 방지) 컨트롤러를 닫은 뒤 환경·웹뷰 참조를 놓는다.
 /// `ICoreWebView2Controller::Close` 는 웹뷰와 그 밑의 브라우저 인스턴스를 정리한다 — 참조를 모두 놓아야 프로세스가 끝난다.
 fn teardown() {
+    teardown_to(app::main_hwnd());
+}
+
+/// [`teardown`] 본체 — 대기열 정리 신호를 받을 주 창(`main`)을 받는다(시험은 메시지 전용 창을 넣는다).
+fn teardown_to(main: HWND) {
+    // 창이 없어지면 아직 처리되지 않은 `WM_DASH_REPLY` 도 사라진다 — 대기열 정리는 주 창에 맡긴다(여기는 WM_DESTROY 안이라
+    // 앱 상태가 빌려져 있을 수 있어 막대 갱신을 바로 부르지 않는다). 상태가 이미 비었어도 보낸다(정리는 몇 번 해도 같다).
+    jobs::post_settle_to(main);
     let taken = DASH.with(|d| d.borrow_mut().take());
     let Some(mut dash) = taken else { return };
     // 저장 대화상자를 기다리던 나의 기록 내보내기는 버린다(응답을 받을 페이지가 없다 — R7 S7)
@@ -439,4 +528,67 @@ fn teardown() {
     app::set_dashboard_open(false);
     peers_job::dashboard_closed();
     app::log(&format!("dashboard-closed generation={} controller_close_ok={closed:?}", dash.generation));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dash() -> Dash {
+        Dash {
+            hwnd: HWND::default(),
+            generation: 1,
+            env: None,
+            controller: None,
+            webview: None,
+            subscribed: false,
+            page_ready: false,
+            pending_tab: None,
+        }
+    }
+
+    #[test]
+    fn tab_requests_before_the_page_is_ready_keep_only_the_last_and_are_sent_once() {
+        let mut d = dash();
+        assert_eq!(d.request_tab("settings"), None, "준비 전에는 푸시하지 않는다(받을 곳이 없다)");
+        assert_eq!(d.request_tab("modes"), None);
+        assert_eq!(d.mark_page_ready(), Some("modes"), "준비되면 마지막 요청 하나");
+        assert_eq!(d.mark_page_ready(), None, "한 번만 꺼낸다");
+        assert_eq!(d.request_tab("home"), Some("home"), "준비 뒤에는 바로 푸시");
+        assert_eq!(d.pending_tab, None);
+    }
+
+    #[test]
+    fn with_no_dashboard_window_the_queue_is_wiped_and_a_finished_save_refreshes_the_modes() {
+        let _g = jobs::test_support::lock();
+        jobs::test_support::clear();
+        DASH.with(|d| *d.borrow_mut() = None);
+        // 창이 닫힌 뒤 끝난 저장(모드 목록 바뀜)과 코드가 든 응답
+        jobs::test_support::push(3, "saved", true);
+        jobs::test_support::push(3, "{\"code\":\"123456\"}", false);
+        let mut refreshed = 0;
+        assert_eq!(deliver_job_replies_with(|| refreshed += 1), None, "창이 없다");
+        assert_eq!(refreshed, 1, "막대·패널·트레이가 새 모드 목록을 읽는다");
+        assert_eq!(jobs::test_support::queued(), 0, "대기열에 남기지 않는다");
+        jobs::test_support::push(3, "listed", false);
+        assert_eq!(deliver_job_replies_with(|| refreshed += 1), None);
+        assert_eq!(refreshed, 1, "바뀐 것이 없으면 다시 읽지 않는다");
+    }
+
+    #[test]
+    fn destroying_the_dashboard_window_asks_the_main_window_to_settle_the_queue() {
+        let main = jobs::test_support::MessageWindow::new();
+        DASH.with(|d| *d.borrow_mut() = None); // 창 상태가 없어도(이미 꺼냈어도) 보낸다 — 다른 정리 함수는 부르지 않는다
+        teardown_to(main.0);
+        assert!(main.take_posted(jobs::WM_APP_DASH_JOBS), "대기 중이던 WM_DASH_REPLY 가 창과 함께 사라져도 주 창이 정리한다");
+        assert!(!main.take_posted(jobs::WM_APP_DASH_JOBS), "한 번만");
+    }
+
+    #[test]
+    fn minimizing_hides_the_webview_and_anything_else_shows_and_fits_it() {
+        use windows::Win32::UI::WindowsAndMessaging::{SIZE_MAXIMIZED, SIZE_RESTORED};
+        assert_eq!(size_action(SIZE_MINIMIZED as usize), SizeAction::Hide);
+        assert_eq!(size_action(SIZE_RESTORED as usize), SizeAction::ShowAndFit);
+        assert_eq!(size_action(SIZE_MAXIMIZED as usize), SizeAction::ShowAndFit);
+    }
 }

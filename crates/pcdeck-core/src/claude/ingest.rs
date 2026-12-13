@@ -11,13 +11,22 @@
 //! - `event_log(retention_prune)`: 7일 정리로 지운 행이 있을 때.
 //!
 //! 한 호출 = 한 트랜잭션. 실패하면 아무것도 바뀌지 않는다.
+//!
+//! 트랜잭션은 모두 IMMEDIATE 로 연다([`write_tx`]) — 수신기(훅)와 폴러(세션 파일·틱)가 각자의 연결로 같은 표를 쓴다.
+//! DEFERRED 로 읽은 뒤 쓰기로 올라가면 그 사이 다른 연결이 커밋했을 때 SQLITE_BUSY 가 대기 없이 바로 나서
+//! 신호를 잃는다(R-045 지적 11). 쓰기 잠금을 먼저 잡으면 연결의 `busy_timeout` 이 기다려 준다.
 
 use super::mask;
-use super::sessions::{EndCause, FileSignal, FileSignalKind};
+use super::sessions::{FileSignal, FileSignalKind};
 use super::state::{self, HookEvent, HookFacts, SessionStatus, SignalSource, TickRules};
 use crate::event_log::{self, Actor, EventKind, EventLogError, EventRecord, Level, is_identifier};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::fmt;
+
+/// 쓰기 잠금을 먼저 잡는 트랜잭션(머리말).
+fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+}
 
 /// `claude_events` 보존 기간 (03 §4.2: 7일).
 pub const CLAUDE_EVENTS_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -264,7 +273,7 @@ pub fn ingest_hook(conn: &mut Connection, sig: &HookSignal, received_at_ms: i64)
     if !is_identifier(&sig.session_id, SESSION_ID_MAX) {
         return Err(IngestError::BadSessionId);
     }
-    let tx = conn.transaction()?;
+    let tx = write_tx(conn)?;
     let prev = by_session_id(&tx, &sig.session_id)?.map(|r| r.status);
     let target = state::hook_target(prev, &sig.facts());
     let label = sig.cwd_label.as_deref().and_then(mask::cwd_label);
@@ -290,7 +299,7 @@ pub fn ingest_hook(conn: &mut Connection, sig: &HookSignal, received_at_ms: i64)
 
 /// 세션 파일 신호들을 적용한다 (D-6, F-04.7·F-04.10). 반환 = 행이 있는 신호의 적용 결과.
 pub fn ingest_file_signals(conn: &mut Connection, signals: &[FileSignal], received_at_ms: i64) -> Result<Vec<Applied>, IngestError> {
-    let tx = conn.transaction()?;
+    let tx = write_tx(conn)?;
     let mut out = Vec::new();
     for s in signals {
         apply_file_signal(&tx, s, received_at_ms, &mut out)?;
@@ -446,7 +455,7 @@ fn close_other_sessions_of_pid(
 ///
 /// 틱 전환은 신호가 아니라 `claude_events` 에 남기지 않는다(머리말 — `source` CHECK 에 자리가 없음).
 pub fn tick(conn: &mut Connection, now_ms: i64, rules: &TickRules) -> Result<Vec<Applied>, IngestError> {
-    let tx = conn.transaction()?;
+    let tx = write_tx(conn)?;
     let rows: Vec<SessionRow> = {
         let mut stmt = tx.prepare(&format!(
             "SELECT {SESSION_COLS} FROM claude_sessions WHERE status IN ('done', 'working') OR (pid IS NULL AND status <> 'ended')"
@@ -479,7 +488,7 @@ pub fn tick(conn: &mut Connection, now_ms: i64, rules: &TickRules) -> Result<Vec
 /// 세션 행(`claude_sessions`)은 03 §4.2 에 보존 기간이 없어 그대로 둔다.
 pub fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize, IngestError> {
     let cutoff = now_ms.saturating_sub(CLAUDE_EVENTS_RETENTION_MS);
-    let tx = conn.transaction()?;
+    let tx = write_tx(conn)?;
     let n = tx.execute("DELETE FROM claude_events WHERE received_at_ms < ?1", params![cutoff])?;
     if n > 0 {
         let rec = EventRecord::new(EventKind::RetentionPrune, Level::Info, Actor::System, now_ms)
@@ -518,10 +527,3 @@ pub fn load_events(conn: &Connection, session_pk: i64) -> rusqlite::Result<Vec<E
     .collect()
 }
 
-/// F-04.10 원인 이름(진단용).
-pub fn end_cause_name(c: EndCause) -> &'static str {
-    match c {
-        EndCause::ProcessGone => "process_gone",
-        EndCause::PidReused => "pid_reused",
-    }
-}

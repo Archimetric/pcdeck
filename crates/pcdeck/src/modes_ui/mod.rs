@@ -176,25 +176,3 @@ impl ModeUi {
         self.busy.is_none() && (self.current_run().is_some() || !self.recovery.is_empty())
     }
 }
-
-thread_local! {
-    static LISTENERS: std::cell::RefCell<Vec<fn()>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// 모드 상태가 바뀔 때마다 부를 함수 (대시보드 푸시용 — `links::on_mode_change`).
-#[allow(dead_code)] // links::on_mode_change (R2-T3b 연결 지점)
-pub fn add_listener(f: fn()) {
-    LISTENERS.with(|l| {
-        let mut l = l.borrow_mut();
-        if !l.iter().any(|g| std::ptr::fn_addr_eq(*g, f)) {
-            l.push(f);
-        }
-    });
-}
-
-pub(crate) fn notify_listeners() {
-    let list = LISTENERS.with(|l| l.borrow().clone());
-    for f in list {
-        f();
-    }
-}

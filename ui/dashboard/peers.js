@@ -121,8 +121,17 @@
     if (!el) return;
     const line = PC.peersHost.line();
     const showBtn = PC.peersHost.active() && (PC.peersHost.hidden() || !PC.peersDialog.isOpen());
-    keepFocus(() => PC.dom.fill(el, line ? h('span', { class: 'status pending', id: 'peers-host-line', text: line }) : null,
-      showBtn ? h('button', { type: 'button', id: 'peers-host-show', text: T.HOST_SHOW_AGAIN, on: { click: () => PC.peersHost.reopen() } }) : null));
+    // 줄·단추 모양이 그대로면 글자만 고친다 — 1초 폴링마다 [코드 다시 보기] 를 새로 만들면 누르는 중(누름과 뗌 사이)의 클릭이 사라진다
+    const lineEl = $('peers-host-line');
+    const btnEl = $('peers-host-show');
+    const intact = el.children.length === (line ? 1 : 0) + (showBtn ? 1 : 0)
+      && (!line || (lineEl !== null && lineEl.parentNode === el)) && (!showBtn || (btnEl !== null && btnEl.parentNode === el));
+    if (intact) {
+      if (line && lineEl.textContent !== line) lineEl.textContent = line;
+    } else {
+      keepFocus(() => PC.dom.fill(el, line ? h('span', { class: 'status pending', id: 'peers-host-line', text: line }) : null,
+        showBtn ? h('button', { type: 'button', id: 'peers-host-show', text: T.HOST_SHOW_AGAIN, on: { click: () => PC.peersHost.reopen() } }) : null));
+    }
     const unreadable = keyState() === 'unreadable';
     const start = $('peers-host-start');
     if (start) start.disabled = unreadable || PC.peersHost.active();
@@ -211,6 +220,14 @@
     const list = $('peers-devices');
     const devices = Array.isArray(st.list.devices) ? st.list.devices : [];
     devices.forEach((d) => { if (d.status === 'connected') delete st.probes[d.device_id]; });
+    // 같은 목록 요소에 같은 값을 그렸으면 다시 짓지 않는다(5초 갱신이 펼친 권한 낮추기 목록을 닫지 않게). 사용자가 권한 낮추기 칸에
+    // 있으면 바뀌었어도 이번에는 건너뛴다 — 칸을 떠난 뒤 다음 갱신에서 그린다. 뼈대를 다시 만들면(언어 바뀜) 목록 요소가 달라 다시 그린다
+    const sig = JSON.stringify([devices, st.busy, st.msgs, st.probes, st.lowerSel, PC.t.lang()]);
+    if (list === st.devicesEl && sig === st.devicesSig) return;
+    const act = document.activeElement;
+    if (list === st.devicesEl && act && act.localName === 'select' && /^peers-lower-/.test(act.id || '')) return;
+    st.devicesEl = list;
+    st.devicesSig = sig;
     keepFocus(() => {
       if (devices.length === 0) PC.dom.fill(list, h('li', { class: 'muted', id: 'peers-devices-empty', text: T.DEVICES_EMPTY }));
       else PC.dom.fill(list, devices.map(deviceItem));

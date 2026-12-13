@@ -70,7 +70,7 @@ pub mod sink;
 pub mod wire;
 
 pub use server::RunStats;
-pub use sink::{AppliedHook, DbSink, RateWindow, RejectRow, RejectTally, Sink};
+pub use sink::{AppliedHook, DbSink, RateWindow, RejectRow, RejectTally, Sink, SinkErrorLog, SinkFailures};
 pub use wire::Reject;
 
 use super::token::{self, TokenError};
