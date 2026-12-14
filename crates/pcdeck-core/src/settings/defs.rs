@@ -130,6 +130,30 @@ pub const DEFS: &[SettingDef] = &[
         user_settable: true,
         validate: bar_monitor,
     },
+    // ---- R-047 알약 크기·가로 위치 (2026-12-14 — 크롬 탭을 가리지 않게 줄이고 옆으로 옮긴다). 막대 가장자리·가운데를 끌면
+    // 놓을 때 한 번 저장하고, 대시보드 [기본 크기·위치로] 가 기본값으로 되돌린다. 띠는 높이만 쓴다. 막대가 다시 배치한 뒤 저장 값 그대로 ack
+    // (화면에 맞춘 실제 폭은 모니터·글꼴에 따라 달라 ack 대조에 쓰지 않는다 — 값은 배치 입력이다).
+    SettingDef {
+        key: BAR_WIDTH_KEY,
+        default: "360",
+        consumer: CONSUMER_BAR,
+        user_settable: true,
+        validate: bar_width,
+    },
+    SettingDef {
+        key: BAR_HEIGHT_KEY,
+        default: "28",
+        consumer: CONSUMER_BAR,
+        user_settable: true,
+        validate: bar_height,
+    },
+    SettingDef {
+        key: BAR_CENTER_KEY,
+        default: "500",
+        consumer: CONSUMER_BAR,
+        user_settable: true,
+        validate: bar_center,
+    },
     SettingDef {
         key: "bar_show_disk",
         default: "0",
@@ -558,6 +582,40 @@ fn bar_monitor(v: &str) -> ValidateResult {
     if ok { Ok(()) } else { Err("settings.err.bar_monitor") }
 }
 
+/// 알약 폭 설정 키 (R-047) — DIP(배율 100% 픽셀).
+pub const BAR_WIDTH_KEY: &str = "bar_width_dip";
+/// 알약·띠 높이 설정 키 (R-047) — DIP. 막대 안 글꼴·점·여백·간격·둥근 모서리가 모두 높이/28 배로 함께 커지고 작아진다.
+pub const BAR_HEIGHT_KEY: &str = "bar_height_dip";
+/// 알약 가로 위치 설정 키 (R-047) — 막대 가운데가 모니터 폭의 몇 천분율에 있는가.
+pub const BAR_CENTER_KEY: &str = "bar_center_permille";
+/// 기본값 = R-047 이전 막대(360×28 DIP, 가운데). `DEFS` 의 기본 글자와 같다(시험이 대조).
+pub const BAR_WIDTH_DEFAULT_DIP: u32 = 360;
+pub const BAR_HEIGHT_DEFAULT_DIP: u32 = 28;
+pub const BAR_CENTER_DEFAULT_PERMILLE: u32 = 500;
+/// 폭 범위. 아래 80 은 저장 값의 바닥일 뿐이다 — 실제 최소 폭은 막대가 배치할 때 그 높이에서 핵심 내용(메모리·상태·모드)이 잘리지
+/// 않는 폭으로 다시 올린다(`bar::layout::min_width_px`). 위 900 은 요청의 "e.g. 900" — 모니터보다 넓어지지는 않는다(배치 때 깎음).
+pub const BAR_WIDTH_MIN_DIP: u32 = 80;
+pub const BAR_WIDTH_MAX_DIP: u32 = 900;
+/// 높이 범위 (R-047 명세 18~40). 18 DIP 에서 본문 글꼴 ≈ 7.7 DIP — 그보다 작으면 읽을 수 없다.
+pub const BAR_HEIGHT_MIN_DIP: u32 = 18;
+pub const BAR_HEIGHT_MAX_DIP: u32 = 40;
+pub const BAR_CENTER_MAX_PERMILLE: u32 = 1000;
+
+/// `bar_width_dip` — 앞자리 0 없는 10진수 80~900.
+fn bar_width(v: &str) -> ValidateResult {
+    if uint_in(v, BAR_WIDTH_MIN_DIP, BAR_WIDTH_MAX_DIP) { Ok(()) } else { Err("settings.err.bar_width") }
+}
+
+/// `bar_height_dip` — 앞자리 0 없는 10진수 18~40.
+fn bar_height(v: &str) -> ValidateResult {
+    if uint_in(v, BAR_HEIGHT_MIN_DIP, BAR_HEIGHT_MAX_DIP) { Ok(()) } else { Err("settings.err.bar_height") }
+}
+
+/// `bar_center_permille` — 앞자리 0 없는 10진수 0~1000.
+fn bar_center(v: &str) -> ValidateResult {
+    if uint_in(v, 0, BAR_CENTER_MAX_PERMILLE) { Ok(()) } else { Err("settings.err.bar_center") }
+}
+
 fn presentation_mode(v: &str) -> ValidateResult {
     match v {
         "off" | "on" | "auto_apps" => Ok(()),
@@ -653,5 +711,42 @@ mod tests {
         }
         let d = def(BAR_MONITOR_KEY).expect("bar_monitor 정의");
         assert_eq!((d.default, d.consumer, d.user_settable), (BAR_MONITOR_PRIMARY, CONSUMER_BAR, true));
+    }
+
+    /// R-047: 폭 80~900 · 높이 18~40 · 가로 위치 0~1000, 앞자리 0·부호·소수·공백·빈 값은 거부. 기본 글자 = 기본 상수 = R-047 이전 막대.
+    #[test]
+    fn bar_size_values() {
+        for ok in ["80", "81", "360", "899", "900"] {
+            assert!(bar_width(ok).is_ok(), "width {ok}");
+        }
+        for bad in ["", "79", "0", "901", "1000", "0360", "+360", "-1", "360.0", " 360", "360 ", "36O", "99999999999"] {
+            assert!(bar_width(bad).is_err(), "width {bad:?}");
+        }
+        for ok in ["18", "19", "28", "39", "40"] {
+            assert!(bar_height(ok).is_ok(), "height {ok}");
+        }
+        for bad in ["", "17", "41", "0", "028", "+28", "28.5", "-28", "1e1"] {
+            assert!(bar_height(bad).is_err(), "height {bad:?}");
+        }
+        for ok in ["0", "1", "500", "999", "1000"] {
+            assert!(bar_center(ok).is_ok(), "center {ok}");
+        }
+        for bad in ["", "-1", "1001", "00", "0500", "+500", "50.0", "5e2", "half"] {
+            assert!(bar_center(bad).is_err(), "center {bad:?}");
+        }
+        for (key, want) in [(BAR_WIDTH_KEY, BAR_WIDTH_DEFAULT_DIP), (BAR_HEIGHT_KEY, BAR_HEIGHT_DEFAULT_DIP), (BAR_CENTER_KEY, BAR_CENTER_DEFAULT_PERMILLE)] {
+            let d = def(key).expect("정의");
+            assert_eq!((d.default, d.consumer, d.user_settable), (want.to_string().as_str(), CONSUMER_BAR, true), "{key}");
+            assert!((d.validate)(d.default).is_ok(), "{key} 기본값은 검사를 통과");
+        }
+        assert_eq!(
+            (BAR_WIDTH_DEFAULT_DIP, BAR_HEIGHT_DEFAULT_DIP, BAR_CENTER_DEFAULT_PERMILLE),
+            (360, 28, 500),
+            "기본 = R-047 이전 막대(360×28 DIP, 가운데)"
+        );
+        let s = crate::settings::Settings::default();
+        assert_eq!(s.bar_size, crate::settings::BarSize { width_dip: 360, height_dip: 28, center_permille: 500 });
+        let wild = crate::settings::BarSize { width_dip: 5, height_dip: 99, center_permille: 4000 }.clamped();
+        assert_eq!(wild, crate::settings::BarSize { width_dip: 80, height_dip: 40, center_permille: 1000 });
     }
 }

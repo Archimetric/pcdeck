@@ -39,6 +39,46 @@ impl BarShape {
     }
 }
 
+/// 알약 크기·가로 위치 (R-047) — 배율과 무관한 값으로 저장한다: 폭·높이 = DIP(배율 100% 픽셀), 가로 위치 = 막대 가운데가
+/// 모니터 폭의 몇 천분율에 있는가(0 = 왼쪽 끝, 500 = 가운데, 1000 = 오른쪽 끝). 띠는 높이만 쓴다. 기본값 = R-047 이전 막대 그대로
+/// (360×28 DIP, 가운데). 화면에 맞추는 일(모니터 폭·내용이 들어갈 최소 폭으로 깎기)은 막대가 배치할 때 한다 — 저장 값은 그대로.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarSize {
+    pub width_dip: u32,
+    pub height_dip: u32,
+    pub center_permille: u32,
+}
+
+impl Default for BarSize {
+    fn default() -> Self {
+        BarSize {
+            width_dip: defs::BAR_WIDTH_DEFAULT_DIP,
+            height_dip: defs::BAR_HEIGHT_DEFAULT_DIP,
+            center_permille: defs::BAR_CENTER_DEFAULT_PERMILLE,
+        }
+    }
+}
+
+impl BarSize {
+    /// 검사 범위 안으로 (설정에서 읽은 값은 이미 범위 안이다 — 끌기·시험이 만든 값의 안전망).
+    pub fn clamped(self) -> BarSize {
+        BarSize {
+            width_dip: self.width_dip.clamp(defs::BAR_WIDTH_MIN_DIP, defs::BAR_WIDTH_MAX_DIP),
+            height_dip: self.height_dip.clamp(defs::BAR_HEIGHT_MIN_DIP, defs::BAR_HEIGHT_MAX_DIP),
+            center_permille: self.center_permille.min(defs::BAR_CENTER_MAX_PERMILLE),
+        }
+    }
+
+    /// 설정 표에 저장하는 글자 (키, 값) — 세 키 순서 고정.
+    pub fn values(self) -> [(&'static str, String); 3] {
+        [
+            (defs::BAR_WIDTH_KEY, self.width_dip.to_string()),
+            (defs::BAR_HEIGHT_KEY, self.height_dip.to_string()),
+            (defs::BAR_CENTER_KEY, self.center_permille.to_string()),
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentationMode {
     Off,
@@ -53,6 +93,8 @@ pub struct Settings {
     pub bar_shape: BarShape,
     /// 막대를 표시할 모니터 — `primary` 또는 `\\.\DISPLAY<n>` (F-13.1 `[R7 S6]`, 검사 통과 값만)
     pub bar_monitor: String,
+    /// 알약 폭·높이·가로 위치 (R-047, 검사 통과 값만 — 띠는 높이만 쓴다)
+    pub bar_size: BarSize,
     pub bar_show_disk: bool,
     pub capture_exclude: bool,
     pub presentation_mode: PresentationMode,
@@ -87,6 +129,11 @@ impl Settings {
         let telemetry_enabled = get("telemetry_enabled") == "1";
         let bar_shape = if get("bar_shape") == "strip" { BarShape::Strip } else { BarShape::Pill };
         let bar_monitor = get(defs::BAR_MONITOR_KEY).to_owned();
+        let bar_size = BarSize {
+            width_dip: get(defs::BAR_WIDTH_KEY).parse().unwrap_or(defs::BAR_WIDTH_DEFAULT_DIP),
+            height_dip: get(defs::BAR_HEIGHT_KEY).parse().unwrap_or(defs::BAR_HEIGHT_DEFAULT_DIP),
+            center_permille: get(defs::BAR_CENTER_KEY).parse().unwrap_or(defs::BAR_CENTER_DEFAULT_PERMILLE),
+        };
         let bar_show_disk = get("bar_show_disk") == "1";
         let capture_exclude = get("capture_exclude") == "1";
         let presentation_mode = match get("presentation_mode") {
@@ -103,6 +150,7 @@ impl Settings {
                 telemetry_enabled,
                 bar_shape,
                 bar_monitor,
+                bar_size,
                 bar_show_disk,
                 capture_exclude,
                 presentation_mode,

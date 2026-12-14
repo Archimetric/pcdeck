@@ -14,7 +14,8 @@ pub struct HoverStep {
     pub start_timer: bool,
 }
 
-/// 막대 위 움직임 한 번. `panel_open` = 지금 덱이 열려 있는가.
+/// 막대 위 움직임 한 번. `panel_open` = 지금 덱이 열려 있는가 — 또는 막대를 누르고 있는가(R-047 끌기: 누르는 동안·끄는 동안은 머무르기로
+/// 덱을 열지 않는다. 떠남 알림은 그대로 건다 — 불변식은 끌기와 무관하다).
 ///
 /// 들어올 때(`tracking` 거짓 → 참)는 덱이 열려 있어도 떠남 알림을 건다 — 머무르기 타이머만 덱이 닫혀 있을 때 건다.
 /// 그래서 덱이 열린 채 막대로 들어왔다가 덱이 닫히면, 포인터가 한 번 벗어났다 다시 들어와야 머무르기가 다시 걸린다.
@@ -97,5 +98,19 @@ mod tests {
         sim.moved(false);
         assert_eq!(sim.timers, 2, "덱을 닫은 뒤 다시 들어오면 머무르기가 다시 걸려야 한다");
         assert!(sim.tracking && sim.leave_armed);
+    }
+
+    /// R-047: 막대를 누른 채(끄는 동안) 들어오고 움직여도 머무르기 타이머는 걸지 않고, 떠남 알림은 건다(굳지 않음). 놓은 뒤 벗어났다 다시
+    /// 들어오면 머무르기가 다시 걸린다.
+    #[test]
+    fn pressing_suppresses_hover_open_but_keeps_the_leave_invariant() {
+        let mut sim = Sim::default();
+        sim.moved(true); // 누른 채 들어옴(끌기 — 창이 커서를 따라 움직인다)
+        sim.moved(true);
+        assert_eq!(sim.timers, 0);
+        assert!(sim.tracking && sim.leave_armed);
+        sim.left();
+        sim.moved(false);
+        assert_eq!(sim.timers, 1);
     }
 }

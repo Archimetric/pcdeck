@@ -71,6 +71,21 @@ pub const ENTRIES: &[Text] = &[
         "고른 모니터가 지금 연결되어 있지 않아 주 모니터에 표시합니다. 다시 연결되면 그 모니터로 돌아갑니다.",
         "The chosen monitor is not connected now, so the bar is shown on the primary monitor. It returns to that monitor when it is connected again.",
     ),
+    // 알약 크기·가로 위치 (R-047 — 설정 키 bar_width_dip·bar_height_dip·bar_center_permille). 폭·높이는 배율 100% 픽셀(DIP)
+    t("dash.settings.size_label", "막대 크기·위치", "Bar size and position"),
+    t(
+        "dash.settings.size_now",
+        "지금: 폭 {w} · 높이 {h} (배율 100% 기준 픽셀) · 가로 위치 {pos}%",
+        "Now: width {w} · height {h} (pixels at 100% scaling) · horizontal position {pos}%",
+    ),
+    t("dash.settings.size_is_default", "기본값", "default"),
+    t("dash.settings.size_default_value", "폭 360 · 높이 28 · 가운데", "width 360 · height 28 · centered"),
+    t(
+        "dash.settings.size_hint",
+        "막대의 왼쪽·오른쪽 끝을 끌면 폭, 아래 끝을 끌면 높이가 바뀌고, 가운데를 끌면 화면 위쪽을 따라 옆으로 옮겨집니다. 띠에서는 높이만 바뀝니다. 내용이 잘리지 않을 만큼보다 좁아지지는 않습니다.",
+        "Drag the left or right end of the bar to change its width, the bottom edge to change its height, or the middle to move it along the top of the screen. With the strip, only the height changes. The bar never gets narrower than its contents need.",
+    ),
+    t("dash.settings.size_reset", "기본 크기·위치로", "Reset size and position"),
     t("dash.settings.disk_chip_label", "막대에 디스크 여유 칩 표시 (예: C: 170GB)", "Show the free-disk chip on the bar (for example C: 170GB)"),
     t("dash.settings.disk_chip_hint", "꺼 두어도 디스크가 부족할 때는 칩이 임시로 나타납니다.", "Even when off, the chip appears temporarily when disk space runs low."),
     // Windows 설정 점검 (R13 T-P — 설정 키 settings_drift_watch, F-37.2) · 문서 (R13 T-P — R-028 Q6, 키 `docs.get`)

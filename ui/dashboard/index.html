@@ -433,6 +433,14 @@
         <p class="hint" id="bar-monitor-note" role="status" aria-live="polite"></p>
         <p class="status" id="st-bar_monitor" aria-live="polite"></p>
       </div>
+      <!-- R-047: 알약 크기·가로 위치 — 막대를 끌어 바꾼다. 여기서는 지금 값을 보이고 기본값으로 되돌린다(너무 작게 만든 경우의 탈출구) -->
+      <div class="setting" data-key="bar_size">
+        <p class="field" id="h-bar-size" data-t="dash.settings.size_label"></p>
+        <p class="hint" id="bar-size-now" role="status" aria-live="polite">—</p>
+        <p class="hint" data-t="dash.settings.size_hint"></p>
+        <p><button type="button" id="btn-bar-size-reset" aria-describedby="bar-size-now" data-t="dash.settings.size_reset"></button></p>
+        <p class="status" id="st-bar_size" aria-live="polite"></p>
+      </div>
       <div class="setting" data-key="bar_show_disk">
         <label class="check">
           <input type="checkbox" id="in-bar_show_disk">

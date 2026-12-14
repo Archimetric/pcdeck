@@ -10,6 +10,12 @@
   const ACK_TIMEOUT_MS = 5000;
   const KEYS = ['capture_exclude', 'presentation_mode', 'bar_show_disk', 'calendar_google_enabled', 'update_check_enabled', 'settings_drift_watch', 'bar_shape', 'bar_monitor'];
   const saving = new Set();
+  // R-047 알약 크기·가로 위치 — 막대를 끌어 바꾸는 값. 이 탭은 지금 값을 보이고 [기본 크기·위치로] 로 되돌린다(세 키를 한 칸에서)
+  const SIZE_KEYS = ['bar_width_dip', 'bar_height_dip', 'bar_center_permille'];
+  const SIZE_DEFAULTS = { bar_width_dip: '360', bar_height_dip: '28', bar_center_permille: '500' };
+  const sizeEntries = {};
+  let sizeSaving = false;
+  let sizeFailed = false;
   // 5초 안에 ack 가 없었던 키 — 적용될 때까지 이 안내를 유지한다 (주기 갱신이 지우지 않게)
   const failed = new Set();
   let safeActive = false;
@@ -115,17 +121,90 @@
     }
   }
 
+  // ---- R-047 알약 크기·가로 위치 ----
+  function sizeIsDefault() {
+    return SIZE_KEYS.every((k) => !sizeEntries[k] || sizeEntries[k].value === SIZE_DEFAULTS[k]);
+  }
+
+  /** "폭 360 · 높이 28 · 가로 위치 50%" — 세 값이 다 있을 때만(옛 본체는 키가 없다 → "—", 단추 숨김). */
+  function renderSize() {
+    const have = SIZE_KEYS.every((k) => sizeEntries[k]);
+    $('bar-size-now').textContent = have
+      ? t('size_now', {
+        w: sizeEntries.bar_width_dip.value,
+        h: sizeEntries.bar_height_dip.value,
+        pos: String(Math.round(Number(sizeEntries.bar_center_permille.value) / 10)),
+      }) + (sizeIsDefault() ? ' · ' + t('size_is_default') : '')
+      : '—';
+    $('btn-bar-size-reset').hidden = !have;
+    $('btn-bar-size-reset').disabled = !have || sizeSaving || sizeIsDefault();
+    if (sizeSaving) return;
+    const states = SIZE_KEYS.map((k) => sizeEntries[k] && sizeEntries[k].state).filter(Boolean);
+    const el = $('st-bar_size');
+    if (states.indexOf('pending') >= 0 && sizeFailed) {
+      setStatus('bar_size', 'failed', '', true);
+    } else if (states.indexOf('pending') >= 0) {
+      setStatus('bar_size', 'pending', t('pending_ack'));
+    } else if (states.indexOf('applied') >= 0) {
+      sizeFailed = false;
+      const at = Math.max.apply(null, SIZE_KEYS.map((k) => (sizeEntries[k] && sizeEntries[k].applied_at_ms) || 0));
+      setStatus('bar_size', 'applied', t('applied', { time: F.clockTime(at) }));
+    } else if (have) {
+      setStatus('bar_size', 'default', t('default_value', { value: t('size_default_value') }));
+    } else {
+      el.className = 'status';
+      el.textContent = '';
+    }
+  }
+
+  /** [기본 크기·위치로]: 기본값과 다른 키만 저장하고, 막대가 다시 배치해 ack 할 때까지 기다린다(5초 넘으면 "적용되지 않았습니다"). */
+  async function resetSize() {
+    const keys = SIZE_KEYS.filter((k) => sizeEntries[k] && sizeEntries[k].value !== SIZE_DEFAULTS[k]);
+    if (keys.length === 0) return;
+    sizeSaving = true;
+    sizeFailed = false;
+    renderSize();
+    setStatus('bar_size', 'pending', PC.t('dash.common.saving'));
+    try {
+      for (const k of keys) {
+        const r = await PC.bridge.call('config.set', { key: k, value: SIZE_DEFAULTS[k] });
+        sizeEntries[k] = r.entry;
+      }
+      const t0 = Date.now();
+      let done = keys.every((k) => sizeEntries[k].state === 'applied');
+      while (!done && Date.now() - t0 < ACK_TIMEOUT_MS) {
+        await sleep(ACK_POLL_MS);
+        const r = await PC.bridge.call('config.get', { keys: keys });
+        r.entries.forEach((e) => { sizeEntries[e.key] = e; });
+        done = keys.every((k) => sizeEntries[k].state === 'applied');
+      }
+      sizeFailed = !done;
+    } catch (e) {
+      sizeSaving = false;
+      renderSize();
+      setStatus('bar_size', 'failed', t('save_failed', { why: PC.t.errorMessage(e) }));
+      return;
+    }
+    sizeSaving = false;
+    renderSize();
+  }
+
   async function load(force) {
     const r = await PC.bridge.call('config.get');
     r.entries.forEach((entry) => {
       if (entry.key === 'presentation_apps') {
         $('presentation-apps').textContent = t('presentation_apps', { apps: listApps(entry.value) });
       }
+      if (SIZE_KEYS.includes(entry.key)) {
+        if (!sizeSaving || force) sizeEntries[entry.key] = entry;
+        return;
+      }
       if (!KEYS.includes(entry.key)) return;
       if (saving.has(entry.key) && !force) return;
       applyToInput(entry);
       if (!saving.has(entry.key)) showEntry(entry);
     });
+    renderSize();
   }
 
   let captureProbe = null;
@@ -277,6 +356,8 @@
     });
     $('bar-hide-virtual').addEventListener('change', () => renderMonitors(true));
     $('btn-safe-clear').addEventListener('click', clearSafeMode);
+    // R-047: 막대를 너무 작게·엉뚱한 곳에 두었을 때의 탈출구 — 세 키를 기본값(360×28 DIP, 가운데)으로
+    $('btn-bar-size-reset').addEventListener('click', resetSize);
   }
 
   global.PC.settings = { refresh: refresh, start: start };

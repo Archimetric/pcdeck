@@ -97,6 +97,17 @@ fn unknown_readonly_and_invalid_values_are_rejected() {
         ("presentation_mode", "ON"),
         ("presentation_mode", "auto"),
         ("bar_shape", "square"), // R7 S6: "strip" 은 이제 받는다(F-14.1)
+        // R-047 알약 크기·가로 위치
+        ("bar_width_dip", "79"),
+        ("bar_width_dip", "901"),
+        ("bar_width_dip", "0360"),
+        ("bar_width_dip", ""),
+        ("bar_height_dip", "17"),
+        ("bar_height_dip", "41"),
+        ("bar_height_dip", "28.0"),
+        ("bar_center_permille", "1001"),
+        ("bar_center_permille", "-1"),
+        ("bar_center_permille", "050"),
         ("sample_interval_sec", "5"),
         ("sample_interval_sec", "3601"),
         ("sample_interval_sec", "060"),
@@ -141,10 +152,22 @@ fn accepted_values() {
         ("sample_interval_sec", "3600"),
         ("bar_show_disk", "1"),
         ("presentation_apps", r#"["Zoom.exe","카카오톡.exe"]"#),
+        ("bar_width_dip", "80"),
+        ("bar_width_dip", "900"),
+        ("bar_width_dip", "240"),
+        ("bar_height_dip", "18"),
+        ("bar_height_dip", "40"),
+        ("bar_height_dip", "20"),
+        ("bar_center_permille", "0"),
+        ("bar_center_permille", "1000"),
+        ("bar_center_permille", "731"),
     ] {
         store::set(c, key, value, 1).unwrap_or_else(|e| panic!("{key}={value} 를 받아야 함: {e}"));
     }
     let (s, _) = store::load(c).unwrap();
+    assert_eq!(s.bar_size, pcdeck_core::settings::BarSize { width_dip: 240, height_dip: 20, center_permille: 731 }, "R-047 마지막 값");
+    let e = store::entry(c, "bar_height_dip").unwrap();
+    assert_eq!((e.consumer.as_str(), e.state), ("bar_window", Some(ApplyState::Pending)), "막대가 다시 배치한 뒤 ack");
     assert_eq!(s.presentation_mode, PresentationMode::AutoApps);
     assert_eq!(s.sample_interval_sec, 3600);
     assert!(s.bar_show_disk);

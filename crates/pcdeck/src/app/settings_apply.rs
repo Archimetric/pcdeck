@@ -8,7 +8,7 @@ use super::{App, log, post_main, with};
 use crate::notify::flow::close_bubble;
 use crate::win::{self, Affinity};
 use pcdeck_core::model::{CapabilityStatus, ProbeResult};
-use pcdeck_core::settings::defs::{BAR_MONITOR_KEY, CONSUMER_BAR};
+use pcdeck_core::settings::defs::{BAR_CENTER_KEY, BAR_HEIGHT_KEY, BAR_MONITOR_KEY, BAR_WIDTH_KEY, CONSUMER_BAR};
 use pcdeck_core::settings::{ApplyState, store};
 use windows::Win32::Foundation::HWND;
 
@@ -28,7 +28,17 @@ impl App {
     fn ack_bar_settings(&mut self) {
         let now = pcdeck_core::now_ms();
         let bar_aff = self.capture.bar;
-        for key in ["bar_shape", BAR_MONITOR_KEY, "bar_show_disk", "presentation_mode", "presentation_apps", "capture_exclude"] {
+        for key in [
+            "bar_shape",
+            BAR_MONITOR_KEY,
+            BAR_WIDTH_KEY,
+            BAR_HEIGHT_KEY,
+            BAR_CENTER_KEY,
+            "bar_show_disk",
+            "presentation_mode",
+            "presentation_apps",
+            "capture_exclude",
+        ] {
             let Ok(entry) = store::entry(self.db.conn(), key) else { continue };
             if entry.state != Some(ApplyState::Pending) {
                 continue;
@@ -46,6 +56,15 @@ impl App {
                     Some(b) if key == "bar_shape" => b.effective_shape().to_owned(),
                     Some(b) => b.effective_monitor(),
                     None => continue,
+                }
+            } else if matches!(key, BAR_WIDTH_KEY | BAR_HEIGHT_KEY | BAR_CENTER_KEY) {
+                // R-047: 막대가 이 값으로 다시 배치한 뒤(apply_settings 의 relayout) 저장 값 그대로 — 화면에 맞춰 깎은 실제 폭은 모니터·글꼴에
+                // 따라 달라 대조하지 않는다. 막대 창이 없으면(안전 모드·만들기 실패) 배치하지 못했으므로 보류.
+                match self.bar.as_ref() {
+                    Some(b) if b.requested.as_ref().is_some_and(|r| r.2.values().iter().any(|(k, v)| *k == key && *v == entry.value)) => {
+                        entry.value.clone()
+                    }
+                    _ => continue,
                 }
             } else {
                 entry.value.clone()
@@ -91,15 +110,22 @@ pub fn apply_settings(reason: &str) {
     // 하고(`dashboard/host.rs`), 시험 명령 `set ui_theme=…` 는 이 길로만 다시 그린다
     super::theme_switch::notify_theme_check();
     // R7 S6: 막대 모양·모니터 설정이 마지막 배치와 다르면 다시 배치한다(띠 등록·풀기·모니터 옮기기 — 상태를 빌리지 않은 채로).
-    // 그 뒤 아래 ack 가 실제로 된 모양·모니터로 보고한다.
+    // R-047: 크기·위치(폭·높이·가로 위치)도 — 끌기를 놓았을 때·대시보드 [기본 크기·위치로] 가 이 길로 온다.
+    // 그 뒤 아래 ack 가 실제로 된 모양·모니터(크기·위치는 배치에 쓴 저장 값)로 보고한다.
     let relayout = with(|a| {
         let b = a.bar.as_ref()?;
-        let want = (a.settings.bar_shape, a.settings.bar_monitor.clone());
+        let want = (a.settings.bar_shape, a.settings.bar_monitor.clone(), a.settings.bar_size);
         (b.requested.as_ref() != Some(&want)).then_some(want)
     })
     .flatten();
-    if let Some((shape, monitor)) = relayout {
-        log(&format!("bar-settings-changed shape={} monitor={monitor} reason={reason}", shape.as_str()));
+    if let Some((shape, monitor, size)) = relayout {
+        log(&format!(
+            "bar-settings-changed shape={} monitor={monitor} size_dip={}x{} center_permille={} reason={reason}",
+            shape.as_str(),
+            size.width_dip,
+            size.height_dip,
+            size.center_permille
+        ));
         crate::bar::relayout(None, "settings");
         super::visibility::apply_visibility();
     }

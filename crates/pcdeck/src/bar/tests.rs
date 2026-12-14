@@ -223,3 +223,92 @@ fn claude_span_is_inside_bar_at_each_dpi() {
         assert!(l > pad && r <= g.width() - pad && r - l > win::px(dpi, 30.0), "dpi {dpi}: span {l}..{r}");
     }
 }
+
+// ---- R-047 크기·위치 (숨긴 창·실제 글꼴 — 화면에 아무것도 뜨지 않는다) ----
+
+/// 사용자 크기에서도 창 사각형·둥근 영역 상자가 기대값과 같고 125 → 150 → 125 왕복 뒤 처음과 같다(S-8b 불변식 — 설정에서 새로 계산).
+#[test]
+fn custom_size_roundtrip_restores_rect_and_region_box() {
+    let hwnd = hidden_bar();
+    for size in [
+        layout::BarSize { width_dip: 240, height_dip: 18, center_permille: 120 },
+        layout::BarSize { width_dip: 900, height_dip: 40, center_permille: 1000 },
+        layout::BarSize { width_dip: 333, height_dip: 23, center_permille: 777 },
+    ] {
+        let mut seen = Vec::new();
+        for dpi in [120u32, 144, 120, 96] {
+            let g = layout::pill_geometry(dpi, MON, size, 0, false);
+            apply_geometry(hwnd, &g);
+            let rect = win::window_rect(hwnd);
+            let (kind, rbox) = win::region_box(hwnd);
+            assert_eq!(rect, g.rect, "{size:?} dpi {dpi} window rect");
+            assert!(kind == 2 || kind == 3, "{size:?} dpi {dpi}: region type {kind}");
+            assert_eq!(rbox, g.expected_region_box(), "{size:?} dpi {dpi} region box = 보이는 알약");
+            seen.push((rect, rbox));
+        }
+        assert_eq!(seen[0], seen[2], "{size:?}: 125 → 150 → 125 뒤 처음과 같아야 한다");
+        assert_ne!(seen[0], seen[1]);
+    }
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// 최소 폭(실제 글꼴, 한국어·영어, 높이 18·28·40, 100·125·150·200%): 그 폭에서 빼지 않는 조각(발표 고리·메모리 100%(값 없으면 "—")·
+/// 상태 글자·모드 "일괄 최적화 ② 59분"·직접 확인)이 모두 들어간다. 기본 높이에서는 기본 폭을 넘지 않는다(기본 크기는 R-047 이전 그대로).
+#[test]
+fn min_width_keeps_core_content_at_each_height_dpi_and_language() {
+    use pcdeck_core::i18n::Lang;
+    let dc = win::ScreenDc::new();
+    for lang in [Lang::Ko, Lang::En] {
+        crate::ui_text::with_lang(lang, || {
+            let mode = crate::modes_ui::model::BarMode {
+                text: crate::modes_ui::model::elapsed_text_bar(&crate::modes_ui::model::optimize_close_title(), 59),
+                attention: Some(String::new()),
+            };
+            for h in [18u32, 28, 40] {
+                for dpi in [96u32, 120, 144, 192] {
+                    let m = layout::Metric::new(dpi, h);
+                    let min = sizing::measure_min_width(m);
+                    assert!(min >= win::px(dpi, layout::BAR_W_FLOOR_DIP), "{lang:?} h {h} dpi {dpi}: {min}");
+                    if h == 28 {
+                        assert!(min <= win::px(dpi, layout::BAR_W_DIP), "{lang:?} dpi {dpi}: 기본 높이에서 기본 폭보다 넓은 최소 폭 {min}");
+                    }
+                    let fonts = BarFonts::for_metric(m);
+                    let g = layout::pill_geometry(dpi, MON, layout::BarSize { width_dip: 80, height_dip: h, center_permille: 500 }, min, false);
+                    assert_eq!(g.width(), min, "가장 좁게 줄이면 최소 폭");
+                    for (commit_percent, level) in [
+                        (Some(100), GaugeLevel::Normal),
+                        (Some(100), GaugeLevel::Caution),
+                        (Some(100), GaugeLevel::Danger),
+                        (None, GaugeLevel::Unknown),
+                    ] {
+                        let view = BarView { commit_percent, level, disk_chip_free_gb: Some(9999), presentation_mode: true };
+                        let segs = layout::segments_full(&view, "C:", GaugeLevel::Danger, false, Some(&mode), None, None);
+                        let (segs, p) = layout::arrange(segs, |s| win::text_width(dc.0, fonts.for_role(s.font), &s.text), m, g.width());
+                        let kept: Vec<usize> = p.items.iter().map(|(i, _, _)| *i).collect();
+                        let core_kept = segs.iter().enumerate().filter(|(_, s)| s.drop_rank == 0).all(|(i, _)| kept.contains(&i));
+                        // 기본 높이의 천장(기본 폭)에 걸린 경우만 넘칠 수 있다 — 그 내용은 R-047 이전 막대에서도 넘쳤다
+                        let capped = h == 28 && min == win::px(dpi, layout::BAR_W_DIP);
+                        println!("{lang:?} h {h} dpi {dpi} {level:?}: min {min} content {} fits {} capped {capped}", p.content_w, p.fits);
+                        assert!((p.fits && core_kept) || capped, "{lang:?} h {h} dpi {dpi} {level:?}: 최소 폭 {min} 에서 핵심 내용이 잘림");
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// 높이를 바꾸면 글꼴도 높이/28 배 — 28 이면 R-047 이전 글꼴과 같은 글자 너비.
+#[test]
+fn fonts_scale_with_height() {
+    let dc = win::ScreenDc::new();
+    let w = |m: layout::Metric| {
+        let f = BarFonts::for_metric(m);
+        win::text_width(dc.0, &f.main, "메모리 62%")
+    };
+    let old = BarFonts::new(120);
+    assert_eq!(w(layout::Metric::new(120, 28)), win::text_width(dc.0, &old.main, "메모리 62%"), "28 DIP = R-047 이전");
+    let (small, base, big) = (w(layout::Metric::new(120, 18)), w(layout::Metric::new(120, 28)), w(layout::Metric::new(120, 40)));
+    assert!(small < base && base < big, "{small} {base} {big}");
+}

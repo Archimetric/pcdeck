@@ -19,12 +19,35 @@
 //!   사용자가 숨겼거나 자기 검사가 실패해 숨긴 동안은 등록을 풀어 빈 띠 자리를 남기지 않는다([`sync_appbar`]). 전체 화면 양보 중에는
 //!   등록을 유지한다(끝남 알림 `ABN_FULLSCREENAPP` FALSE 를 받아야 하므로).
 //! - 덱·카드·말풍선의 기준 자리는 [`layout::Geometry::pill_rect`](띠면 가운데 360 DIP)라 알약일 때와 같은 계산을 그대로 쓴다.
+//!
+//! 크기·위치 (R-047 — 2026-12-14 "크롬 탭을 가려서"): 알약 왼쪽·오른쪽 가장자리를 끌면 폭, 아래 가장자리를 끌면 높이(막대 안 글꼴·
+//! 여백도 함께), 가운데를 끌면 모니터 맨 위를 따라 옆으로 옮긴다. 띠는 아래 가장자리(높이)만. 판정은 [`drag`](순수), 값은 설정
+//! `bar_width_dip`·`bar_height_dip`·`bar_center_permille` 에 **놓을 때 한 번** 저장하고, 배치([`relayout`])는 언제나 그 설정에서 새로 계산한다.
+//! - 끌기는 시스템 크기 조정 루프(`WM_NCHITTEST` → `HTLEFT`/`HTCAPTION` → `WM_SYSCOMMAND SC_SIZE`/`SC_MOVE`)를 쓰지 않고 `SetCapture`·
+//!   `ReleaseCapture` 로 직접 한다 — 시스템 루프는 창을 활성화해 입력 초점을 뺏을 수 있고(이 창은 `WS_EX_NOACTIVATE`), 위 변 고정·옆으로만
+//!   옮기기·높이에 따른 최소 폭 같은 제약을 걸 수 없다. 대조한 공식 문서(learn.microsoft.com, 2026-12-14 받아 읽음):
+//!   ① SetCapture — "captures mouse input either when the mouse is over the capturing window, or when the mouse button was pressed while
+//!   the mouse was over the capturing window and the button is still down", 단 "Only the foreground window can capture the mouse. When a
+//!   background window attempts to do so, the window receives messages only for mouse events that occur when the cursor hot spot is within
+//!   the visible portion of the window." — 이 창은 전경이 되지 않으므로 캡처가 창 밖 움직임을 다 넘겨 주리라 기대하지 않는다: 끄는 동안
+//!   [`TIMER_DRAG`] 가 `GetCursorPos` 로 커서를 따라가고, 버튼이 놓였는지를 `GetAsyncKeyState` 로 본다(아래 ④).
+//!   ② WM_CAPTURECHANGED — "A window receives this message even if it calls ReleaseCapture itself" → 우리가 놓을 때는 누름 상태를 먼저
+//!   비운 뒤 `ReleaseCapture` 하고, 누름 상태가 남은 채 이 메시지가 오면(다른 창이 캡처를 가져감) 끌기를 취소하고 원래 크기로 돌린다.
+//!   ③ GetSystemMetrics `SM_CXDRAG`/`SM_CYDRAG` — "The number of pixels on either side of a mouse-down point that the mouse pointer can move
+//!   before a drag operation begins" → 이 문턱을 넘어야 끌기, 아니면 놓을 때 보통 클릭(덱 열기/닫기·Claude 칩 — 누를 때가 아니라 놓을 때).
+//!   ④ GetAsyncKeyState — "checks on the state of the physical mouse buttons, not on the logical mouse buttons" → 좌우 바꿈(`SM_SWAPBUTTON`)
+//!   이면 물리 오른쪽 버튼을 본다. Esc 도 이것으로 본다(이 창은 키보드 초점을 받지 않아 `WM_KEYDOWN` 이 오지 않는다). 오른쪽 버튼도 취소.
+//!   ⑤ WM_SETCURSOR — lParam 아래 낱말 = 적중 결과(`HTCLIENT`), 처리했으면 TRUE → 가장자리 위에서만 크기 조정 커서, 옮기는 동안만 이동 커서.
+//! - 끄는 동안 머무르기로 덱을 열지 않고(떠남 알림 불변식은 그대로 — [`hover`]), 끌기가 시작되면 열린 덱을 닫는다(놓은 뒤 다시 배치하면서
+//!   덱·카드는 새 [`layout::Geometry::pill_rect`] 를 기준으로 열린다). 창 사각형은 끄는 동안에도 보이는 알약 그대로다(넓은 투명 창 없음).
 
 mod appbar;
+mod drag;
 mod hover;
 pub mod layout;
 pub mod monitor;
 mod paint;
+mod sizing;
 
 use crate::app::{self, Action, UiError, WM_APP_RELAYOUT};
 use crate::ui_text;
@@ -41,12 +64,12 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowTextLengthW, GetWindowTextW, HWND_TOPMOST, IDC_ARROW,
-    IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_ACTIVATE,
-    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETDPISCALEDSIZE, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowTextLengthW, GetWindowTextW, HTCLIENT, HWND_TOPMOST, IDC_ARROW,
+    IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_ACTIVATE, WM_APP,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETDPISCALEDSIZE, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER,
+    WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -66,6 +89,9 @@ const SETTLE_RETRIES: u8 = 2;
 /// ③ Claude 칩 강조 (F-04.8 — 3초)
 const TIMER_CLAUDE_FLASH: usize = 13;
 pub const CLAUDE_FLASH_MS: u32 = 3_000;
+/// R-047 끌기: 누르고 있는 동안만 — 커서 따라가기(창 밖 움직임)·버튼 놓임·Esc 확인 (모듈 머리말 ①④)
+const TIMER_DRAG: usize = 14;
+const DRAG_POLL_MS: u32 = 30;
 
 static WIDE: AtomicBool = AtomicBool::new(false);
 
@@ -80,13 +106,30 @@ pub fn is_wide() -> bool {
 
 pub struct BarFonts {
     pub dpi: u32,
+    /// 막대 높이 설정(DIP, R-047) — 글꼴 크기 = DIP 상수 × 높이/28
+    pub h_dip: u32,
     pub main: Font,
     pub dot: Font,
 }
 
 impl BarFonts {
+    /// 기본 높이(28 DIP) 글꼴 — 시험용
+    #[cfg(test)]
     fn new(dpi: u32) -> BarFonts {
-        BarFonts { dpi, main: win::make_font(dpi, layout::FONT_DIP, false), dot: win::make_font(dpi, layout::DOT_FONT_DIP, false) }
+        BarFonts::for_metric(layout::Metric::from(dpi))
+    }
+
+    fn for_metric(m: layout::Metric) -> BarFonts {
+        BarFonts {
+            dpi: m.dpi,
+            h_dip: m.h_dip,
+            main: win::make_font(m.dpi, layout::FONT_DIP * m.scale(), false),
+            dot: win::make_font(m.dpi, layout::DOT_FONT_DIP * m.scale(), false),
+        }
+    }
+
+    fn metric(&self) -> layout::Metric {
+        layout::Metric::new(self.dpi, self.h_dip)
     }
 
     pub fn for_role(&self, r: layout::FontRole) -> &Font {
@@ -123,8 +166,10 @@ pub struct BarState {
     pub last_check: Option<SelfCheck>,
     pub last_verify: String,
     pub redraws: u64,
-    /// 마지막 배치가 쓴 설정 (모양, `bar_monitor` 값) — 설정 적용 때 바뀌었으면 다시 배치한다(R7 S6)
-    pub requested: Option<(BarShape, String)>,
+    /// 마지막 배치가 쓴 설정 (모양, `bar_monitor` 값, 크기·위치 — R-047) — 설정 적용 때 바뀌었으면 다시 배치한다(R7 S6)
+    pub requested: Option<(BarShape, String, layout::BarSize)>,
+    /// 왼쪽 버튼을 누르고 있는 동안 (R-047 — 누름 ~ 놓음·취소, [`drag`])
+    pub press: Option<drag::Press>,
     /// 지금 놓인 모니터 (R7 S6)
     pub placed: Placed,
     /// 띠를 원했지만 `ABM_NEW` 가 실패해 알약으로 남았다 (ack 는 `pill` → 불일치)
@@ -156,6 +201,7 @@ impl BarState {
         let mon = win::monitor_info(win::primary_monitor()).map(|m| m.0).unwrap_or_default();
         BarState {
             requested: None,
+            press: None,
             placed: Placed { wanted: monitor::PRIMARY.to_owned(), rect: mon, ..Default::default() },
             appbar_failed: false,
             abn_fullscreen: false,
@@ -200,7 +246,7 @@ impl BarState {
     /// 지금 배치를 그리기·자기 검사·클릭 판정이 같이 쓴다(R7 S6 — 띠면 세 묶음).
     pub fn arrange_with(&self, segs: Vec<layout::Seg>, measure: impl Fn(&layout::Seg) -> i32) -> (Vec<layout::Seg>, layout::Placement) {
         let g = &self.geometry;
-        layout::arrange_for(g.shape, segs, measure, g.dpi, g.width())
+        layout::arrange_for(g.shape, segs, measure, g.metric(), g.width())
     }
 
     /// `bar_shape` ack 값 — 실제 모양 (띠를 원했지만 등록하지 못했으면 `pill`).
@@ -312,58 +358,74 @@ fn appbar_suspended(a: &app::App) -> bool {
 /// 고른 모니터·모양·DPI(없으면 그 모니터의 DPI)로 크기·위치·영역·글꼴을 새로 만든다. 띠면 AppBar 를 등록하고 승인 자리에 놓고,
 /// 알약이면 등록돼 있던 것을 푼다. 상태를 빌릴 수 없으면 false.
 pub fn relayout(dpi: Option<u32>, reason: &str) -> bool {
-    let Some(Some((hwnd, shape, wanted, suspended, before))) = app::with(|a| {
+    let Some(Some((hwnd, shape, wanted, size_setting, suspended, before))) = app::with(|a| {
         let b = a.bar.as_ref()?;
-        Some((b.hwnd, a.settings.bar_shape, a.settings.bar_monitor.clone(), appbar_suspended(a), (b.effective_shape(), b.effective_monitor())))
+        Some((
+            b.hwnd,
+            a.settings.bar_shape,
+            a.settings.bar_monitor.clone(),
+            a.settings.bar_size,
+            appbar_suspended(a),
+            (b.effective_shape(), b.effective_monitor()),
+        ))
     }) else {
         return app::with(|_| ()).is_some(); // 빌림 중이면 false(다시 게시), 막대가 없으면 true
     };
     let (mon, fell_back) = monitor::choose(&wanted);
     let dpi = dpi.unwrap_or_else(|| win::monitor_dpi(mon.hmon));
-    // 띠: 등록(이미 했으면 그대로) → 모니터 맨 위 28 DIP 를 묻고 → 높이를 다시 맞춰 정한다. 이 호출들은 상태를 빌리지 않은 채로(규칙 1).
+    // R-047: 크기·위치·높이는 설정에서 새로 — 높이가 막대 안 글꼴·여백을, 그 높이의 최소 폭(핵심 내용이 잘리지 않는 폭)이 폭의 아래를 정한다
+    let size = size_setting.clamped();
+    let metric = layout::Metric::new(dpi, size.height_dip);
+    let pill = || layout::pill_geometry(dpi, mon.rect, size, sizing::min_width_for(metric), is_wide());
+    // 띠: 등록(이미 했으면 그대로) → 모니터 맨 위 높이 설정만큼을 묻고 → 높이를 다시 맞춰 정한다. 이 호출들은 상태를 빌리지 않은 채로(규칙 1).
     let mut appbar_failed = false;
     let mut appbar_line = String::new();
     let g = if shape == BarShape::Strip && !is_wide() {
-        let band = layout::strip_band(dpi, mon.rect);
+        let band = layout::strip_band(dpi, size.height_dip, mon.rect);
         if suspended {
             if appbar::remove() {
                 appbar_line = "appbar=removed(suspended)".into();
             }
-            layout::strip_geometry(dpi, band)
+            layout::strip_geometry(dpi, size.height_dip, band)
         } else if appbar::register(hwnd) {
-            let asked = appbar::query(hwnd, band, layout::strip_height(dpi));
+            let asked = appbar::query(hwnd, band, layout::strip_height(dpi, size.height_dip));
             let fin = appbar::set_pos(hwnd, asked);
             appbar_line = format!("appbar=set band={} approved={}", win::rect_str(&band), win::rect_str(&fin));
-            layout::strip_geometry(dpi, fin)
+            layout::strip_geometry(dpi, size.height_dip, fin)
         } else {
             appbar_failed = true;
             appbar_line = "appbar=register_failed -> pill".into();
-            layout::geometry(dpi, mon.rect, is_wide())
+            pill()
         }
     } else {
         if appbar::remove() {
             appbar_line = "appbar=removed".into();
         }
-        layout::geometry(dpi, mon.rect, is_wide())
+        pill()
     };
     let placed = Placed { device: mon.device.clone(), index: mon.index, fell_back, wanted: wanted.clone(), rect: mon.rect };
     app::log(&format!(
-        "bar-placement reason={reason} hwnd={} shape_wanted={} shape={} monitor_wanted={wanted} monitor={} index={} fell_back={fell_back} dpi={dpi} {appbar_line}",
+        "bar-placement reason={reason} hwnd={} shape_wanted={} shape={} monitor_wanted={wanted} monitor={} index={} fell_back={fell_back} dpi={dpi} \
+         size_dip={}x{} center_permille={} rect={} {appbar_line}",
         win::raw(hwnd),
         shape.as_str(),
         g.shape.as_str(),
         mon.device,
-        mon.index
+        mon.index,
+        size.width_dip,
+        size.height_dip,
+        size.center_permille,
+        win::rect_str(&g.rect).replace(' ', "_")
     ));
     let got = app::with(|a| {
         let b = a.bar.as_mut()?;
-        if b.fonts.as_ref().map(|f| f.dpi) != Some(dpi) {
-            b.fonts = Some(BarFonts::new(dpi));
+        if b.fonts.as_ref().map(BarFonts::metric) != Some(metric) {
+            b.fonts = Some(BarFonts::for_metric(metric));
         }
         b.geometry = g;
         b.gate.invalidate();
         b.settle_retries = 0;
-        b.requested = Some((shape, wanted.clone()));
+        b.requested = Some((shape, wanted.clone(), size_setting));
         b.placed = placed;
         b.appbar_failed = appbar_failed;
         if g.shape == BarShape::Strip && !suspended {
@@ -371,10 +433,16 @@ pub fn relayout(dpi: Option<u32>, reason: &str) -> bool {
             b.abn_fullscreen = false;
             b.abn_clear_streak = 0;
         }
-        Some((b.hwnd, (b.effective_shape(), b.effective_monitor())))
+        // 누르는 중에 다시 배치(설정 적용·배율·모니터 변경)하면 끌기는 버린다 — 새 배치가 이긴다
+        let dropped_press = b.press.take().is_some();
+        Some((b.hwnd, (b.effective_shape(), b.effective_monitor()), dropped_press))
     });
     let Some(opt) = got else { return false };
-    let Some((hwnd, after)) = opt else { return true };
+    let Some((hwnd, after, dropped_press)) = opt else { return true };
+    if dropped_press {
+        sizing::end_capture(hwnd);
+        app::log(&format!("bar-drag-cancel reason=relayout:{reason}"));
+    }
     if reason != "initial" {
         app::close_panel("bar_relayout");
     }
@@ -408,7 +476,7 @@ pub fn verify(stage: &str) -> bool {
                          timer: Option<&crate::widgets_ui::model::BarTimer>,
                          claude: Option<&crate::claude_ui::model::ClaudeChip>| {
             let segs = layout::segments_full(view, &b.drive, b.disk_level, false, mode, timer, claude.map(|c| (c, false)));
-            layout::arrange_for(g.shape, segs, |s| win::text_width(dc.0, fonts.for_role(s.font), &s.text), g.dpi, g.width())
+            layout::arrange_for(g.shape, segs, |s| win::text_width(dc.0, fonts.for_role(s.font), &s.text), g.metric(), g.width())
         };
         let measure = |view: &BarView, mode: Option<&crate::modes_ui::model::BarMode>, timer: Option<&crate::widgets_ui::model::BarTimer>| {
             measure_c(view, mode, timer, None)
@@ -463,14 +531,15 @@ pub fn verify(stage: &str) -> bool {
         let (r7_got, worst_r7) = b.arrange_with(r7_segs, |s| win::text_width(dc.0, fonts.for_role(s.font), &s.text));
         let r7_core = worst_r7.items.iter().filter(|(i, _, _)| r7_got.get(*i).is_some_and(|s| s.drop_rank == 0)).count()
             == r7_got.iter().filter(|s| s.drop_rank == 0).count();
-        let pad = win::px(g.dpi, layout::PAD_DIP);
+        let pad = g.metric().px(layout::PAD_DIP);
         let line = format!(
             "bar-verify stage={stage} dpi={} expected_rect={} got_rect={} rect_ok={rect_ok} rgn_type={kind} rgn_box={} \
              expected_box={} region_ok={region_ok} text_w={} worst_text_w={} avail_w={} text_fits={} worst_fits={} \
              worst_dropped={} worst_mode_w={} worst_mode_fits={} worst_mode_dropped={} worst_timer_w={} worst_timer_fits={} \
              worst_timer_dropped={} worst_timer_kept={} worst_timer_nomode_w={} worst_timer_nomode_fits={} worst_timer_nomode_dropped={} \
              worst_claude_w={} worst_claude_fits={} worst_claude_dropped={} worst_claude_kept={worst_c_kept} \
-             worst_claude_core_kept={worst_c_core} worst_r7_w={} worst_r7_fits={} worst_r7_dropped={} worst_r7_core_kept={r7_core} claude_chip={} extras_agenda={} extras_song={} window_dpi={} shape={} monitor={} fell_back={} appbar={}",
+             worst_claude_core_kept={worst_c_core} worst_r7_w={} worst_r7_fits={} worst_r7_dropped={} worst_r7_core_kept={r7_core} claude_chip={} extras_agenda={} extras_song={} window_dpi={} shape={} monitor={} fell_back={} appbar={} \
+             h_dip={}",
             g.dpi,
             win::rect_str(&g.rect),
             win::rect_str(&got),
@@ -505,7 +574,8 @@ pub fn verify(stage: &str) -> bool {
             g.shape.as_str(),
             b.placed.device,
             b.placed.fell_back,
-            appbar::is_registered(b.hwnd)
+            appbar::is_registered(b.hwnd),
+            g.h_dip
         );
         b.last_verify = line.clone();
         Some((line, rect_ok && region_ok))
@@ -812,7 +882,7 @@ fn on_appbar_pos(hwnd: HWND) {
         }
         return;
     };
-    let asked = appbar::query(hwnd, layout::strip_band(g.dpi, mon), layout::strip_height(g.dpi));
+    let asked = appbar::query(hwnd, layout::strip_band(g.dpi, g.h_dip, mon), layout::strip_height(g.dpi, g.h_dip));
     if asked == g.rect {
         app::log(&format!("appbar ABN_POSCHANGED unchanged rect={}", win::rect_str(&asked)));
         return;
@@ -853,7 +923,7 @@ pub fn describe(b: &BarState) -> String {
         "dump bar hwnd=0x{:x} visible={} rect={} expected={} rgn_type={kind} rgn_box={} expected_box={} {} \
          dpi_state={} window_dpi={} awareness={} affinity_readback={} shape={} anchor={} monitor={} monitor_index={} monitor_wanted={} \
          fell_back={} appbar_registered={} appbar_failed={} abn_fullscreen={} spans=[{}] view={:?} mode={:?} timer={:?} claude={:?} claude_flash={} \
-         claude_span={:?} agenda_chip={:?} song_chip_chars={:?} extras_drawn={:?} wintext={:?} selfcheck={:?} redraws={}",
+         claude_span={:?} agenda_chip={:?} song_chip_chars={:?} extras_drawn={:?} wintext={:?} selfcheck={:?} redraws={} h_dip={} pressing={}",
         win::raw(b.hwnd),
         unsafe { IsWindowVisible(b.hwnd) }.as_bool(),
         win::rect_str(&win::window_rect(b.hwnd)),
@@ -886,7 +956,9 @@ pub fn describe(b: &BarState) -> String {
         extras_drawn(b),
         window_text(b.hwnd),
         b.last_check,
-        b.redraws
+        b.redraws,
+        b.geometry.h_dip,
+        b.press.is_some()
     )
 }
 
@@ -916,7 +988,7 @@ fn claude_chip_hit(x: i32) -> bool {
     app::with(|a| {
         let b = a.bar.as_ref()?;
         let (l, r) = claude_span(b)?;
-        let slack = win::px(b.geometry.dpi, CHIP_HIT_SLACK_DIP);
+        let slack = b.geometry.metric().px(CHIP_HIT_SLACK_DIP);
         Some(x >= l - slack && x < r + slack)
     })
     .flatten()
@@ -940,7 +1012,7 @@ pub fn claude_flash() {
     }
 }
 
-/// 시험: 칩 가운데에 왼쪽 버튼 누름을 게시한다(사람이 누를 때와 같은 창 프로시저 경로). 칩이 없으면 false.
+/// 시험: 칩 가운데에 왼쪽 버튼 누름·놓음을 게시한다(사람이 누를 때와 같은 창 프로시저 경로 — R-047 부터 클릭은 놓을 때 실행). 칩이 없으면 false.
 pub fn post_chip_click() -> bool {
     let Some(Some((hwnd, x, y))) = app::with(|a| {
         let b = a.bar.as_ref()?;
@@ -951,7 +1023,8 @@ pub fn post_chip_click() -> bool {
     };
     app::log(&format!("claude-chip-click-posted x={x} y={y}"));
     let lp = ((y as u32 & 0xffff) << 16) | (x as u32 & 0xffff);
-    unsafe { PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(0), LPARAM(lp as isize)) }.is_ok()
+    let down = unsafe { PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(0), LPARAM(lp as isize)) }.is_ok();
+    down && unsafe { PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(lp as isize)) }.is_ok()
 }
 
 fn log_click(hwnd: HWND, button: &str, lparam: LPARAM) {
@@ -966,12 +1039,17 @@ fn on_mouse_move(hwnd: HWND) {
     let step = app::with(|a| {
         let panel_open = a.panel.is_some();
         let b = a.bar.as_mut()?;
-        let s = hover::on_move(b.tracking, panel_open);
+        // 누르는 동안(R-047 끌기)은 머무르기 타이머를 걸지 않는다 — 떠남 알림 불변식은 그대로(hover 머리말)
+        let pressing = b.press.is_some();
+        let s = hover::on_move(b.tracking, panel_open || pressing);
         b.tracking = s.tracking;
-        Some(s)
+        Some((s, pressing))
     })
     .flatten();
-    let Some(step) = step else { return };
+    let Some((step, pressing)) = step else { return };
+    if pressing {
+        sizing::drag_move(hwnd);
+    }
     if step.arm_leave {
         let mut t = TRACKMOUSEEVENT {
             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -999,7 +1077,9 @@ fn on_hover_timer(hwnd: HWND) {
         return;
     }
     // 띠는 띠 전체에서 머무르면 연다(R7 S6 — 알약은 bar_rect = 알약)
-    let inside = app::with(|a| a.bar.as_ref().is_some_and(|b| win::rect_contains(&b.geometry.bar_rect(), pt)) && a.panel.is_none());
+    let inside = app::with(|a| {
+        a.bar.as_ref().is_some_and(|b| b.press.is_none() && win::rect_contains(&b.geometry.bar_rect(), pt)) && a.panel.is_none()
+    });
     if inside == Some(true) {
         app::perform(Action::OpenPanel);
     }
@@ -1016,9 +1096,26 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             log_click(hwnd, "0", lparam);
-            let x = (lparam.0 & 0xffff) as i16 as i32;
-            // ③ Claude 칩 위면 패널 + Claude 카드 (D-8), 그 밖은 패널 열기/닫기
-            app::perform(if claude_chip_hit(x) { Action::ClaudeChip } else { Action::TogglePanel });
+            // R-047: 누름만 기록 — 끌지 않고 놓으면(WM_LBUTTONUP) 클릭 동작(Claude 칩 / 패널 열기·닫기)
+            sizing::begin_press(hwnd, lparam);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            sizing::finish_press(hwnd, "button_up");
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            // 가장자리 위에서만 크기 조정 커서 (모듈 머리말 ⑤ — lParam 아래 낱말 = 적중 결과)
+            if (lparam.0 & 0xffff) as u32 == HTCLIENT && sizing::on_set_cursor(hwnd) {
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CAPTURECHANGED => {
+            // 누름 상태가 남은 채 캡처를 잃음 = 다른 창이 가져감 → 취소(우리가 놓을 때는 누름 상태를 먼저 비운다 — 머리말 ②)
+            if sizing::pressing() {
+                sizing::cancel_press(hwnd, "capture_lost");
+            }
             LRESULT(0)
         }
         WM_MBUTTONDOWN => {
@@ -1027,6 +1124,9 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_RBUTTONDOWN => {
             log_click(hwnd, "2", lparam);
+            if sizing::pressing() {
+                sizing::cancel_press(hwnd, "right_button");
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -1059,6 +1159,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     invalidate(hwnd);
                 }
                 TIMER_SETTLE => on_settle(hwnd),
+                TIMER_DRAG => sizing::drag_poll(hwnd),
                 TIMER_CLAUDE_FLASH => {
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_CLAUDE_FLASH);
@@ -1077,12 +1178,20 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_GETDPISCALEDSIZE => {
             // 새 DPI 에서의 우리 크기를 알려 준다 → 시스템이 제안하는 사각형이 처음부터 맞다. 띠는 폭 = 지금 모니터 폭(R7 S6).
+            // R-047: 크기 설정(폭·높이)을 새 DPI 로 — 모니터 폭 깎기는 배치(WM_DPICHANGED → relayout)가 다시 한다
             let dpi = (wparam.0 & 0xffff) as u32;
-            let g = layout::geometry(dpi, RECT::default(), is_wide());
-            let strip_w = app::with(|a| a.bar.as_ref().filter(|b| b.geometry.shape == BarShape::Strip).map(|b| b.geometry.width())).flatten();
-            let size = match strip_w {
-                Some(w) => SIZE { cx: w, cy: layout::strip_height(dpi) },
-                None => SIZE { cx: g.width(), cy: g.height() },
+            let now = app::with(|a| a.bar.as_ref().map(|b| (b.geometry.shape, b.geometry.width(), a.settings.bar_size.clamped()))).flatten();
+            let size = match now {
+                Some((BarShape::Strip, w, s)) => SIZE { cx: w, cy: layout::strip_height(dpi, s.height_dip) },
+                Some((BarShape::Pill, _, s)) => {
+                    let min = sizing::min_width_for(layout::Metric::new(dpi, s.height_dip));
+                    let g = layout::pill_geometry(dpi, RECT::default(), s, min, is_wide());
+                    SIZE { cx: g.width(), cy: g.height() }
+                }
+                None => {
+                    let g = layout::geometry(dpi, RECT::default(), is_wide());
+                    SIZE { cx: g.width(), cy: g.height() }
+                }
             };
             if lparam.0 != 0 {
                 unsafe {

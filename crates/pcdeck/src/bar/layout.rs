@@ -3,6 +3,10 @@
 //! S-8b 결함(150% 에서 오른쪽 잘림·오른쪽 모서리 사각, 125% 로 돌아와도 그대로)의 재발 방지:
 //! 크기·영역·글꼴은 **언제나 지금 DPI 하나에서 새로** 계산한다. 이전 크기에 비율을 곱하지 않으므로
 //! 125 → 150 → 125 왕복 뒤 값이 처음과 정확히 같다(시험 `dpi_roundtrip_is_exact`).
+//!
+//! R-047 크기·위치: 알약 폭·높이·가로 위치는 설정([`BarSize`] — DIP·천분율)에서 **언제나 새로** 계산한다. 높이를 바꾸면 막대 안의
+//! 모든 DIP 상수(글꼴·점·여백·간격 — 둥근 모서리는 높이 그 자체)가 높이/28 배가 된다([`Metric`]). 높이 28 이면 배율이 정확히 1.0 이라
+//! R-047 이전과 같은 값이 나온다(기본값 = 이전 막대).
 
 use crate::win::px;
 use pcdeck_core::model::{BarView, GaugeLevel};
@@ -22,6 +26,48 @@ pub const DOT_FONT_DIP: f64 = 10.0;
 pub const GROUP_GAP_DIP: f64 = 16.0;
 
 pub use pcdeck_core::settings::BarShape;
+pub use pcdeck_core::settings::BarSize;
+
+/// 알약 폭 상한 (R-047) — 모니터 폭보다 넓어지지도 않는다.
+pub const BAR_W_MAX_DIP: f64 = pcdeck_core::settings::defs::BAR_WIDTH_MAX_DIP as f64;
+/// 최소 폭의 바닥 (R-047, DIP — 높이와 무관). 실제 최소 폭은 [`min_width_px`].
+pub const BAR_W_FLOOR_DIP: f64 = pcdeck_core::settings::defs::BAR_WIDTH_MIN_DIP as f64;
+
+/// 막대 안 크기 계산의 기준 (R-047): DPI + 막대 높이(DIP). [`Metric::px`] = DIP 상수 × (높이/28) 를 그 DPI 의 물리 px 로.
+/// 높이 28 이면 배율이 정확히 1.0 이므로 `px(dpi, dip)` 와 같다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Metric {
+    pub dpi: u32,
+    pub h_dip: u32,
+}
+
+impl Metric {
+    pub fn new(dpi: u32, h_dip: u32) -> Metric {
+        Metric { dpi, h_dip }
+    }
+
+    /// 높이/28 (28 이면 정확히 1.0)
+    pub fn scale(self) -> f64 {
+        f64::from(self.h_dip) / BAR_H_DIP
+    }
+
+    /// 막대 내용 DIP 상수(28 DIP 막대 기준 값)를 이 높이·DPI 의 물리 px 로.
+    pub fn px(self, dip: f64) -> i32 {
+        px(self.dpi, dip * self.scale())
+    }
+
+    /// 막대 높이 (물리 px)
+    pub fn bar_h(self) -> i32 {
+        px(self.dpi, f64::from(self.h_dip))
+    }
+}
+
+/// 기존 호출(DPI 만 넘김) = 높이 28 DIP.
+impl From<u32> for Metric {
+    fn from(dpi: u32) -> Metric {
+        Metric { dpi, h_dip: pcdeck_core::settings::defs::BAR_HEIGHT_DEFAULT_DIP }
+    }
+}
 
 /// 막대 창의 위치·크기 (물리 px).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +81,8 @@ pub struct Geometry {
     pub region: bool,
     /// 알약 / 띠 (R7 S6 — 띠는 AppBar 로 등록된 뒤에만 [`strip_geometry`] 로 만든다)
     pub shape: BarShape,
+    /// 막대 높이 설정 (DIP, R-047) — 막대 안 글꼴·여백이 이 값/28 배
+    pub h_dip: u32,
 }
 
 impl Geometry {
@@ -44,6 +92,11 @@ impl Geometry {
 
     pub fn height(&self) -> i32 {
         self.rect.bottom - self.rect.top
+    }
+
+    /// 막대 안 크기 계산의 기준 (R-047)
+    pub fn metric(&self) -> Metric {
+        Metric::new(self.dpi, self.h_dip)
     }
 
     /// 덱·카드·말풍선이 기준으로 삼는 막대 자리 (화면 좌표). 알약이면 보이는 알약 그대로, 띠면 띠 **가운데 360 DIP 폭** — 알약이
@@ -76,36 +129,104 @@ impl Geometry {
     }
 }
 
-/// 주 모니터 위 가운데. `monitor` = 모니터 전체 사각형(작업 영역이 아님 — 알약은 공간을 예약하지 않는다).
+/// 기본 크기(360×28 DIP)로 주 모니터 위 가운데. `monitor` = 모니터 전체 사각형(작업 영역이 아님 — 알약은 공간을 예약하지 않는다).
 pub fn geometry(dpi: u32, monitor: RECT, wide: bool) -> Geometry {
-    let w = px(dpi, BAR_W_DIP);
-    let h = px(dpi, BAR_H_DIP);
+    pill_geometry(dpi, monitor, BarSize::default(), 0, wide)
+}
+
+/// 알약 폭 (물리 px, R-047): 설정 폭을 `min_w_px`(그 높이에서 핵심 내용이 들어가는 폭 — [`min_width_px`]) 이상, 900 DIP·모니터 폭
+/// 이하로. 둘이 부딪치면 모니터 폭이 이긴다(창이 모니터 밖으로 나가지 않게). `mon_w` 가 0 이하(모니터를 모름)면 모니터 상한을 보지 않는다.
+pub fn pill_width_px(dpi: u32, size: BarSize, min_w_px: i32, mon_w: i32) -> i32 {
+    let size = size.clamped();
+    let mut max = px(dpi, BAR_W_MAX_DIP);
+    if mon_w > 0 {
+        max = max.min(mon_w);
+    }
+    px(dpi, f64::from(size.width_dip)).max(min_w_px).min(max).max(1)
+}
+
+/// 알약 왼쪽 x (R-047): 가운데 = 모니터 왼쪽 + 모니터 폭 × 천분율. 정수 계산 `(폭×p/500 − w) ÷ 2`(내림)이라 p = 500 이면 R-047 이전
+/// 식 `(폭 − w) / 2` 와 같은 값이다. 그 뒤 모니터 안으로 민다(왼쪽·오른쪽 끝 밖으로 나가지 않음).
+pub fn pill_left(monitor: RECT, w: i32, center_permille: u32) -> i32 {
+    let mon_w = i64::from(monitor.right - monitor.left);
+    let p = i64::from(center_permille.min(pcdeck_core::settings::defs::BAR_CENTER_MAX_PERMILLE));
+    let left = i64::from(monitor.left) + (mon_w * p / 500 - i64::from(w)).div_euclid(2);
+    let max_left = i64::from((monitor.right - w).max(monitor.left));
+    left.clamp(i64::from(monitor.left), max_left) as i32
+}
+
+/// [`pill_left`] 의 거꾸로 (R-047 — 끌기를 놓을 때 저장할 값): 왼쪽 x·폭 → 가운데의 천분율(반올림, 0~1000). 모니터 왼쪽·오른쪽 끝에
+/// 붙어 있으면 정확히 0·1000 — 천분율 한 칸(모니터 폭/1000 px)만큼 끝에서 떨어지지 않고, 폭·배율이 바뀌어도 끝에 남는다.
+pub fn center_permille(monitor: RECT, left: i32, w: i32) -> u32 {
+    let mon_w = i64::from(monitor.right - monitor.left);
+    if mon_w <= 0 {
+        return pcdeck_core::settings::defs::BAR_CENTER_DEFAULT_PERMILLE;
+    }
+    if w < monitor.right - monitor.left {
+        if left <= monitor.left {
+            return 0;
+        }
+        if left + w >= monitor.right {
+            return pcdeck_core::settings::defs::BAR_CENTER_MAX_PERMILLE;
+        }
+    }
+    let twice_center = 2 * i64::from(left - monitor.left) + i64::from(w);
+    // round(twice_center × 500 / mon_w) — 음수가 될 수 없게 먼저 0 이상으로
+    let p = (twice_center.max(0) * 1000 + mon_w) / (2 * mon_w);
+    p.clamp(0, i64::from(pcdeck_core::settings::defs::BAR_CENTER_MAX_PERMILLE)) as u32
+}
+
+/// 알약 (R-047): 설정 크기·위치로 고른 모니터 맨 위에. 높이 = 설정 높이, 폭 = [`pill_width_px`], 왼쪽 = [`pill_left`].
+/// 기본 크기·`min_w_px` ≤ 360 DIP 이면 R-047 이전 [`geometry`] 와 같은 사각형이다.
+pub fn pill_geometry(dpi: u32, monitor: RECT, size: BarSize, min_w_px: i32, wide: bool) -> Geometry {
+    let size = size.clamped();
+    let m = Metric::new(dpi, size.height_dip);
+    let w = pill_width_px(dpi, size, min_w_px, monitor.right - monitor.left);
+    let h = m.bar_h();
     let win_h = if wide { h + px(dpi, WIDE_EXTRA_DIP) } else { h };
-    let left = monitor.left + ((monitor.right - monitor.left) - w) / 2;
+    let left = pill_left(monitor, w, size.center_permille);
     Geometry {
         dpi,
         rect: RECT { left, top: monitor.top, right: left + w, bottom: monitor.top + win_h },
         pill_h: h,
         region: !wide,
         shape: BarShape::Pill,
+        h_dip: size.height_dip,
     }
 }
 
-/// 띠 높이 (물리 px) — 알약과 같은 28 DIP.
-pub fn strip_height(dpi: u32) -> i32 {
-    px(dpi, BAR_H_DIP)
+/// 최소 폭 (물리 px, R-047): `core_px` = 그 높이에서 빼지 않는 조각(발표 고리·메모리·상태·모드 칩·직접 확인)의 가장 넓은 경우 +
+/// 좌우 여백([`core_width`]). 바닥 80 DIP. 기본 높이(28 DIP)에서만 천장 = 기본 폭 360 DIP — 그래서 기본 크기는 언제나 R-047 이전
+/// 그대로다(그 내용이 360 DIP 에서도 넘친다면 R-047 이전에도 넘쳤다 — 더 나빠지지 않는다). 다른 높이에는 천장이 없다 — 작은 글꼴은
+/// 글자 모양 맞춤(힌팅) 때문에 높이에 비례해 줄지 않아, 360 × 높이/28 로 막으면 실제로 잘리는 경우가 생긴다(18 DIP·100% 실측).
+pub fn min_width_px(m: Metric, core_px: i32) -> i32 {
+    let floor = px(m.dpi, BAR_W_FLOOR_DIP);
+    let min = core_px.max(floor);
+    if m.h_dip == pcdeck_core::settings::defs::BAR_HEIGHT_DEFAULT_DIP { min.min(px(m.dpi, BAR_W_DIP).max(floor)) } else { min }
 }
 
-/// 띠를 제안할 사각형: 모니터 맨 위 전체 폭, 높이 28 DIP (`ABM_QUERYPOS` 에 넣는다).
-pub fn strip_band(dpi: u32, monitor: RECT) -> RECT {
-    RECT { bottom: monitor.top + strip_height(dpi), ..monitor }
+/// 빼지 않는 조각(`drop_rank` 0)만 놓았을 때의 내용 폭 + 좌우 여백 (R-047 최소 폭 재기 — 배치와 같은 간격 규칙).
+pub fn core_width(segs: &[Seg], measure: impl Fn(&Seg) -> i32, m: impl Into<Metric>) -> i32 {
+    let m = m.into();
+    let widths: Vec<i32> = segs.iter().map(&measure).collect();
+    place_upto(segs, &widths, m, 0, 0).content_w + 2 * m.px(PAD_DIP)
 }
 
-/// 띠 (R7 S6): `approved` = `ABM_SETPOS` 가 돌려준 사각형. 창 = 그 사각형(높이는 28 DIP 로 다시 맞춤), 창 영역 없음 —
+/// 띠 높이 (물리 px) — 알약과 같은 높이 설정(R-047, 기본 28 DIP).
+pub fn strip_height(dpi: u32, h_dip: u32) -> i32 {
+    Metric::new(dpi, h_dip).bar_h()
+}
+
+/// 띠를 제안할 사각형: 모니터 맨 위 전체 폭, 높이 = 높이 설정 (`ABM_QUERYPOS` 에 넣는다).
+pub fn strip_band(dpi: u32, h_dip: u32, monitor: RECT) -> RECT {
+    RECT { bottom: monitor.top + strip_height(dpi, h_dip), ..monitor }
+}
+
+/// 띠 (R7 S6): `approved` = `ABM_SETPOS` 가 돌려준 사각형. 창 = 그 사각형(높이는 높이 설정으로 다시 맞춤), 창 영역 없음 —
 /// 창 사각형 전체가 보이는 막대다(투명한 클릭 흡수 부분 없음, A3).
-pub fn strip_geometry(dpi: u32, approved: RECT) -> Geometry {
-    let h = strip_height(dpi);
-    Geometry { dpi, rect: RECT { bottom: approved.top + h, ..approved }, pill_h: h, region: false, shape: BarShape::Strip }
+pub fn strip_geometry(dpi: u32, h_dip: u32, approved: RECT) -> Geometry {
+    let h = strip_height(dpi, h_dip);
+    Geometry { dpi, rect: RECT { bottom: approved.top + h, ..approved }, pill_h: h, region: false, shape: BarShape::Strip, h_dip }
 }
 
 /// 글자색 역할 (그리기에서 실제 색으로 바꾼다).
@@ -294,10 +415,11 @@ pub struct Placement {
 /// `widths[i]` = segments[i] 의 글자 너비(px). 가운데 정렬, 좌우 여백 `pad` 안에 들어가야 한다.
 /// 넘치면 `drop_rank` 큰 조각부터 빼고 다시 잰다. 시험 전용 — 화면·자기 검사는 짧은 글자 사다리까지 하는 [`arrange`] (R4-T4a).
 #[cfg(test)]
-pub fn place(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32) -> Placement {
+pub fn place(segs: &[Seg], widths: &[i32], m: impl Into<Metric>, bar_w: i32) -> Placement {
+    let m = m.into();
     let mut max_rank = segs.iter().map(|s| s.drop_rank).max().unwrap_or(0);
     loop {
-        let p = place_upto(segs, widths, dpi, bar_w, max_rank);
+        let p = place_upto(segs, widths, m, bar_w, max_rank);
         if p.fits || max_rank == 0 {
             return p;
         }
@@ -306,12 +428,12 @@ pub fn place(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32) -> Placement {
 }
 
 /// `drop_rank <= max_rank` 인 조각만 놓는다(가운데 정렬). 들어가는지는 `fits` 로 알린다.
-fn place_upto(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32, max_rank: u8) -> Placement {
-    let pad = px(dpi, PAD_DIP);
+fn place_upto(segs: &[Seg], widths: &[i32], m: Metric, bar_w: i32, max_rank: u8) -> Placement {
+    let pad = m.px(PAD_DIP);
     let gap = |l: Lead| match l {
         Lead::None => 0,
-        Lead::Half => px(dpi, HALF_GAP_DIP),
-        Lead::Full => px(dpi, GAP_DIP),
+        Lead::Half => m.px(HALF_GAP_DIP),
+        Lead::Full => m.px(GAP_DIP),
     };
     let keep: Vec<usize> = (0..segs.len().min(widths.len())).filter(|&i| segs[i].drop_rank <= max_rank).collect();
     let mut total = 0;
@@ -335,33 +457,33 @@ fn place_upto(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32, max_rank: u8) 
 /// 짧은 글자(`short`)가 있는 조각이 있으면 먼저 짧은 글자로 바꿔 보고, 그래도 넘치면 그 순위를 뺀다. 순위 3·2·1 =
 /// 디스크(짧은 글자 없음 → 바로 뺌) → 타이머 짧게 → 타이머 → Claude 짧게 → Claude. 그린 글자·자기 검사·막대 클릭 판정이
 /// 같은 함수를 쓴다. 반환 = (실제로 쓴 조각 — 짧게 바꾼 글자 포함, 배치).
-pub fn arrange(segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, dpi: u32, bar_w: i32) -> (Vec<Seg>, Placement) {
-    arrange_with(segs, measure, dpi, bar_w, place_upto)
+pub fn arrange(segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, m: impl Into<Metric>, bar_w: i32) -> (Vec<Seg>, Placement) {
+    arrange_with(segs, measure, m.into(), bar_w, place_upto)
 }
 
 /// 모양에 맞는 배치 — 알약 = [`arrange`](가운데 정렬), 띠 = [`arrange_strip`](세 묶음). 그리기·자기 검사·클릭 판정이 같이 쓴다.
-pub fn arrange_for(shape: BarShape, segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, dpi: u32, bar_w: i32) -> (Vec<Seg>, Placement) {
+pub fn arrange_for(shape: BarShape, segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, m: impl Into<Metric>, bar_w: i32) -> (Vec<Seg>, Placement) {
     match shape {
-        BarShape::Pill => arrange(segs, measure, dpi, bar_w),
-        BarShape::Strip => arrange_strip(segs, measure, dpi, bar_w),
+        BarShape::Pill => arrange(segs, measure, m, bar_w),
+        BarShape::Strip => arrange_strip(segs, measure, m, bar_w),
     }
 }
 
 /// 띠 배치 (R7 S6): 줄이는 사다리는 [`arrange`] 와 같고, 놓는 자리만 세 묶음 — 왼쪽 묶음은 왼쪽 여백에서, 오른쪽 묶음은 오른쪽
 /// 여백까지, 가운데 묶음은 띠 가운데(양옆 묶음과 [`GROUP_GAP_DIP`] 이상 떨어지게 밀어 넣는다). 들어가는지 = 세 묶음 + 묶음 사이 간격이
 /// 좌우 여백 안에 드는가.
-pub fn arrange_strip(segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, dpi: u32, bar_w: i32) -> (Vec<Seg>, Placement) {
-    arrange_with(segs, measure, dpi, bar_w, place_upto_strip)
+pub fn arrange_strip(segs: Vec<Seg>, measure: impl Fn(&Seg) -> i32, m: impl Into<Metric>, bar_w: i32) -> (Vec<Seg>, Placement) {
+    arrange_with(segs, measure, m.into(), bar_w, place_upto_strip)
 }
 
 /// 띠: `drop_rank <= max_rank` 인 조각만 세 묶음으로 놓는다.
-fn place_upto_strip(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32, max_rank: u8) -> Placement {
-    let pad = px(dpi, PAD_DIP);
-    let ggap = px(dpi, GROUP_GAP_DIP);
+fn place_upto_strip(segs: &[Seg], widths: &[i32], m: Metric, bar_w: i32, max_rank: u8) -> Placement {
+    let pad = m.px(PAD_DIP);
+    let ggap = m.px(GROUP_GAP_DIP);
     let gap = |l: Lead| match l {
         Lead::None => 0,
-        Lead::Half => px(dpi, HALF_GAP_DIP),
-        Lead::Full => px(dpi, GAP_DIP),
+        Lead::Half => m.px(HALF_GAP_DIP),
+        Lead::Full => m.px(GAP_DIP),
     };
     let keep: Vec<usize> = (0..segs.len().min(widths.len())).filter(|&i| segs[i].drop_rank <= max_rank).collect();
     // 묶음마다 (원래 번호, 묶음 안 x, 너비) 와 묶음 너비 — 묶음 첫 조각 앞에는 간격이 없다
@@ -402,14 +524,14 @@ fn place_upto_strip(segs: &[Seg], widths: &[i32], dpi: u32, bar_w: i32, max_rank
 fn arrange_with(
     mut segs: Vec<Seg>,
     measure: impl Fn(&Seg) -> i32,
-    dpi: u32,
+    m: Metric,
     bar_w: i32,
-    place: fn(&[Seg], &[i32], u32, i32, u8) -> Placement,
+    place: fn(&[Seg], &[i32], Metric, i32, u8) -> Placement,
 ) -> (Vec<Seg>, Placement) {
     let mut widths: Vec<i32> = segs.iter().map(&measure).collect();
     let mut max_rank = segs.iter().map(|s| s.drop_rank).max().unwrap_or(0);
     loop {
-        let p = place(&segs, &widths, dpi, bar_w, max_rank);
+        let p = place(&segs, &widths, m, bar_w, max_rank);
         if p.fits || max_rank == 0 {
             return (segs, p);
         }
@@ -490,7 +612,7 @@ fn strip_probe_points(g: &Geometry) -> Vec<Probe> {
     let pt = |x, y| POINT { x, y };
     let below = |name, x, y| Probe { name, pt: pt(x, y), expect_self: false, needs_monitor: false };
     let beside = |name, x, y| Probe { name, pt: pt(x, y), expect_self: false, needs_monitor: true };
-    let edge = px(g.dpi, BAR_H_DIP);
+    let edge = g.pill_h;
     vec![
         Probe { name: "inside_center", pt: pt(cx, cy), expect_self: true, needs_monitor: false },
         below("bottom_center", cx, p.bottom),
@@ -830,10 +952,10 @@ mod tests {
     #[test]
     fn strip_geometry_and_anchor() {
         for (dpi, h, w) in [(96, 28, 360), (120, 35, 450), (144, 42, 540)] {
-            let band = strip_band(dpi, MON);
+            let band = strip_band(dpi, 28, MON);
             assert_eq!(band, RECT { left: 0, top: 0, right: 1920, bottom: h });
             // 시스템이 위 변을 내린 경우(다른 AppBar 위) — 높이는 다시 28 DIP
-            let g = strip_geometry(dpi, RECT { left: 0, top: 30, right: 1920, bottom: 50 });
+            let g = strip_geometry(dpi, 28, RECT { left: 0, top: 30, right: 1920, bottom: 50 });
             assert_eq!(g.rect, RECT { left: 0, top: 30, right: 1920, bottom: 30 + h });
             assert_eq!((g.shape, g.region, g.pill_h), (BarShape::Strip, false, h));
             assert_eq!(g.bar_rect(), g.rect);
@@ -846,7 +968,7 @@ mod tests {
         let p = geometry(96, MON, false);
         assert_eq!((p.shape, p.pill_rect(), p.bar_rect()), (BarShape::Pill, p.rect, p.rect));
         // 두 번째 모니터
-        let g = strip_geometry(96, RECT { left: 1920, top: 0, right: 3840, bottom: 28 });
+        let g = strip_geometry(96, 28, RECT { left: 1920, top: 0, right: 3840, bottom: 28 });
         assert_eq!(g.pill_rect().left, 1920 + (1920 - 360) / 2);
     }
 
@@ -918,7 +1040,7 @@ mod tests {
     /// 띠 자기 검사 지점: 가운데만 띠 안, 나머지는 모두 띠 밖(모서리 지점 없음 — 영역이 없다). 옆·위는 모니터가 있을 때만.
     #[test]
     fn strip_probes_are_outside_the_strip() {
-        let g = strip_geometry(120, strip_band(120, MON));
+        let g = strip_geometry(120, 28, strip_band(120, 28, MON));
         let pts = probe_points(&g);
         assert!(pts.iter().all(|p| !p.name.starts_with("corner")));
         for p in &pts {
@@ -942,5 +1064,203 @@ mod tests {
         let mut covered = ok;
         covered[0].1 = false;
         assert_eq!(judge(&covered), SelfCheck::Inconclusive);
+    }
+
+    // ---- R-047 크기·위치 ----
+
+    fn size(w: u32, h: u32, p: u32) -> BarSize {
+        BarSize { width_dip: w, height_dip: h, center_permille: p }
+    }
+
+    /// 기본 크기 = R-047 이전 막대 그대로 (모든 배율·모니터 홀짝 폭, 최소 폭이 360 DIP 이하인 한).
+    #[test]
+    fn default_size_reproduces_the_old_bar_exactly() {
+        for mon in [MON, RECT { left: 0, top: 0, right: 1365, bottom: 768 }, RECT { left: -1366, top: -100, right: 1, bottom: 668 }] {
+            for dpi in [96u32, 120, 144, 168, 192] {
+                let w = px(dpi, BAR_W_DIP);
+                let h = px(dpi, BAR_H_DIP);
+                let old_left = mon.left + ((mon.right - mon.left) - w) / 2;
+                for min in [0, w / 2, w] {
+                    let g = pill_geometry(dpi, mon, BarSize::default(), min, false);
+                    assert_eq!(g.rect, RECT { left: old_left, top: mon.top, right: old_left + w, bottom: mon.top + h }, "dpi {dpi} mon {mon:?} min {min}");
+                    assert_eq!((g.pill_h, g.h_dip, g.region, g.shape), (h, 28, true, BarShape::Pill));
+                }
+                assert_eq!(geometry(dpi, mon, false), pill_geometry(dpi, mon, BarSize::default(), 0, false));
+            }
+        }
+    }
+
+    /// 사용자 크기: 폭·높이 그대로(배율 곱), 가로 위치 = 가운데의 천분율. 영역 상자·인자도 새 크기를 따른다.
+    #[test]
+    fn custom_size_and_position() {
+        let g = pill_geometry(96, MON, size(240, 20, 500), 0, false);
+        assert_eq!(g.rect, RECT { left: (1920 - 240) / 2, top: 0, right: (1920 - 240) / 2 + 240, bottom: 20 });
+        assert_eq!((g.pill_h, g.h_dip), (20, 20));
+        assert_eq!(g.expected_region_box(), RECT { left: 0, top: 0, right: 240, bottom: 20 });
+        assert_eq!(g.region_args(), (0, 0, 241, 21, 20, 20), "둥근 모서리 = 높이");
+        assert_eq!(g.pill_rect(), g.rect, "덱·카드 기준 자리 = 새 알약");
+        // 가운데 = 1920 × 0.25 = 480 → 왼쪽 360
+        assert_eq!(pill_geometry(96, MON, size(240, 20, 250), 0, false).rect.left, 360);
+        // 끝: 왼쪽 끝·오른쪽 끝에 붙고 모니터 밖으로 나가지 않는다
+        assert_eq!(pill_geometry(96, MON, size(240, 20, 0), 0, false).rect.left, 0);
+        let r = pill_geometry(96, MON, size(240, 20, 1000), 0, false).rect;
+        assert_eq!((r.left, r.right), (1920 - 240, 1920));
+        assert_eq!(pill_geometry(96, MON, size(240, 20, 30), 0, false).rect.left, 0, "가운데 57.6 px → 왼쪽이 음수 → 0");
+    }
+
+    /// 폭 깎기: 최소 폭 이상, 900 DIP·모니터 폭 이하 — 부딪치면 모니터 폭이 이긴다.
+    #[test]
+    fn width_clamps() {
+        assert_eq!(pill_width_px(96, size(200, 28, 500), 300, 1920), 300, "최소 폭으로 올림");
+        assert_eq!(pill_width_px(96, size(900, 28, 500), 0, 1920), 900);
+        assert_eq!(pill_width_px(144, size(900, 28, 500), 0, 1920), 1350, "900 DIP × 1.5");
+        assert_eq!(pill_width_px(96, size(900, 28, 500), 0, 800), 800, "모니터보다 넓지 않다");
+        assert_eq!(pill_width_px(96, size(400, 28, 500), 900, 800), 800, "최소 폭보다 모니터 폭이 이긴다");
+        assert_eq!(pill_width_px(96, size(400, 28, 500), 0, 0), 400, "모니터를 모르면 모니터 상한 없음");
+        assert_eq!(pill_width_px(96, size(5000, 28, 500), 0, 4000), 900, "범위 밖 값은 900 DIP 로");
+        let g = pill_geometry(96, RECT { left: 0, top: 0, right: 800, bottom: 600 }, size(900, 28, 700), 0, false);
+        assert_eq!((g.rect.left, g.rect.right), (0, 800));
+        // 높이 범위 밖도 깎는다(18~40)
+        assert_eq!(pill_geometry(96, MON, size(360, 99, 500), 0, false).pill_h, 40);
+        assert_eq!(pill_geometry(96, MON, size(360, 1, 500), 0, false).pill_h, 18);
+    }
+
+    /// 두 번째 모니터(음수 좌표): 위 변 = 그 모니터 맨 위, 왼쪽·오른쪽 끝도 그 모니터 안.
+    #[test]
+    fn negative_coordinate_monitor() {
+        let mon = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
+        let g = pill_geometry(96, mon, size(300, 24, 0), 0, false);
+        assert_eq!(g.rect, RECT { left: -1920, top: -200, right: -1620, bottom: -176 });
+        let g = pill_geometry(96, mon, size(300, 24, 1000), 0, false);
+        assert_eq!((g.rect.left, g.rect.right), (-300, 0));
+        let g = pill_geometry(96, mon, size(300, 24, 500), 0, false);
+        assert_eq!(g.rect.left, -1920 + (1920 - 300) / 2);
+        // 위쪽 모니터 오른쪽 아래처럼 왼쪽이 양수인 모니터
+        let mon2 = RECT { left: 1920, top: -1080, right: 3840, bottom: 0 };
+        assert_eq!(pill_geometry(96, mon2, size(300, 24, 250), 0, false).rect, RECT { left: 1920 + 480 - 150, top: -1080, right: 1920 + 480 + 150, bottom: -1056 });
+    }
+
+    /// 저장할 천분율 ↔ 왼쪽 x: 다시 계산한 왼쪽은 1 px 안(1920 px 모니터 — 한 칸 1.92 px), 가운데·끝은 정확히.
+    #[test]
+    fn center_permille_round_trip() {
+        for (mon, w) in [(MON, 360), (MON, 241), (RECT { left: -1366, top: 0, right: 0, bottom: 768 }, 300), (RECT { left: 100, top: 0, right: 3940, bottom: 2160 }, 1350)] {
+            let mon_w = mon.right - mon.left;
+            for left in mon.left..=(mon.right - w) {
+                let p = center_permille(mon, left, w);
+                assert!(p <= 1000);
+                let back = pill_left(mon, w, p);
+                // 한 칸 = 모니터 폭/1000 px — 다시 계산한 왼쪽은 한 칸 안(1920 px 모니터면 1 px)
+                assert!((back - left).abs() <= (mon_w / 1000).max(1), "mon {mon:?} w {w} left {left} → p {p} → {back}");
+            }
+            assert_eq!(center_permille(mon, mon.left + (mon_w - w) / 2, w), 500, "가운데 = 500");
+            assert_eq!(pill_left(mon, w, center_permille(mon, mon.left, w)), mon.left, "왼쪽 끝");
+            assert_eq!(pill_left(mon, w, center_permille(mon, mon.right - w, w)), mon.right - w, "오른쪽 끝");
+        }
+        assert_eq!(center_permille(RECT::default(), 0, 100), 500, "모니터를 모르면 가운데");
+    }
+
+    /// DPI 왕복은 사용자 크기에서도 정확하다 (S-8b — 언제나 설정에서 새로 계산).
+    #[test]
+    fn dpi_roundtrip_is_exact_for_custom_sizes() {
+        for sz in [size(300, 20, 700), size(240, 18, 0), size(900, 40, 1000), size(361, 33, 123)] {
+            let a = pill_geometry(120, MON, sz, 0, false);
+            let b = pill_geometry(144, MON, sz, 0, false);
+            let c = pill_geometry(120, MON, sz, 0, false);
+            assert_ne!(a, b);
+            assert_eq!(a, c, "{sz:?}");
+            assert_eq!(a.region_args(), c.region_args());
+            assert_eq!(a.metric(), c.metric());
+            let s = strip_geometry(120, sz.height_dip, strip_band(120, sz.height_dip, MON));
+            let _ = strip_geometry(144, sz.height_dip, strip_band(144, sz.height_dip, MON));
+            assert_eq!(s, strip_geometry(120, sz.height_dip, strip_band(120, sz.height_dip, MON)));
+        }
+        // 100·125·150 % 의 사용자 크기 300×20 DIP
+        for (dpi, w, h) in [(96, 300, 20), (120, 375, 25), (144, 450, 30)] {
+            let g = pill_geometry(dpi, MON, size(300, 20, 500), 0, false);
+            assert_eq!((g.width(), g.height(), g.pill_h), (w, h, h), "dpi {dpi}");
+            assert_eq!(g.expected_region_box(), RECT { left: 0, top: 0, right: w, bottom: h });
+        }
+    }
+
+    /// 높이가 막대 안 모든 DIP 상수를 함께 키우고 줄인다(높이/28). 28 이면 배율 1.0 그대로.
+    #[test]
+    fn metric_scales_fonts_and_paddings() {
+        assert_eq!(Metric::from(120), Metric::new(120, 28));
+        for dpi in [96u32, 120, 144] {
+            let m = Metric::new(dpi, 28);
+            assert_eq!(m.scale(), 1.0);
+            for dip in [PAD_DIP, GAP_DIP, HALF_GAP_DIP, FONT_DIP, DOT_FONT_DIP, GROUP_GAP_DIP, BAR_H_DIP] {
+                assert_eq!(m.px(dip), px(dpi, dip), "28 DIP = R-047 이전 값");
+            }
+        }
+        let m = Metric::new(96, 20);
+        assert_eq!((m.px(PAD_DIP), m.px(GAP_DIP), m.px(HALF_GAP_DIP), m.px(FONT_DIP), m.px(DOT_FONT_DIP)), (9, 5, 3, 9, 7));
+        assert_eq!(m.bar_h(), 20);
+        let m = Metric::new(144, 40);
+        assert_eq!((m.px(PAD_DIP), m.px(FONT_DIP), m.bar_h()), (26, 26, 60), "12 × 40/28 × 1.5 = 25.7");
+        // 배치 간격도 같은 배율: 높이 20 이면 여백 9 + 간격 Half 3
+        let segs = segments(&view(None, false), "C:", GaugeLevel::Normal, false);
+        let p = place(&segs, &[50, 6, 20], Metric::new(96, 20), 200);
+        assert_eq!(p.content_w, 50 + 3 + 6 + 3 + 20);
+        let p28 = place(&segs, &[50, 6, 20], 96, 200);
+        assert_eq!(p28.content_w, 50 + 4 + 6 + 4 + 20, "28 DIP 는 R-047 이전 간격");
+    }
+
+    /// 최소 폭: 핵심 내용 폭, 바닥 80 DIP, 기본 높이에서만 천장 360 DIP. 핵심 내용 폭 = 빼지 않는 조각 + 좌우 여백.
+    #[test]
+    fn min_width_and_core_width() {
+        assert_eq!(min_width_px(Metric::new(96, 28), 500), 360, "기본 높이의 천장 = 기본 폭(기본 크기를 바꾸지 않는다)");
+        assert_eq!(min_width_px(Metric::new(144, 28), 900), 540, "기본 높이 150 %");
+        assert_eq!(min_width_px(Metric::new(96, 28), 10), 80, "바닥");
+        assert_eq!(min_width_px(Metric::new(96, 28), 250), 250);
+        assert_eq!(min_width_px(Metric::new(96, 18), 240), 240, "다른 높이는 천장 없음(작은 글꼴은 비례해 줄지 않는다)");
+        assert_eq!(min_width_px(Metric::new(96, 40), 600), 600);
+        assert_eq!(min_width_px(Metric::new(144, 18), 10), 120, "바닥 80 DIP × 1.5");
+        // 기본 크기는 최소 폭이 아무리 커도 R-047 이전 사각형
+        let g = pill_geometry(96, MON, BarSize::default(), min_width_px(Metric::new(96, 28), 999), false);
+        assert_eq!(g.rect, geometry(96, MON, false).rect);
+        let m = crate::modes_ui::model::BarMode { text: "수업 모드 12분".into(), attention: None };
+        let segs = segments_with_mode(&view(Some(170), true), "C:", GaugeLevel::Normal, false, Some(&m), None);
+        let measure = |s: &Seg| s.text.chars().count() as i32 * 10;
+        // ○(10) + 4 + 메모리 62%(70) + 4 + ●(10) + 4 + 정상(20) + 7 + " 수업 모드 12분 "(110) = 239, 디스크(빼는 조각)는 세지 않는다, 여백 24
+        assert_eq!(core_width(&segs, measure, 96), 239 + 24);
+        // 그 폭이면 빼는 조각만 빠지고 핵심은 모두 들어간다
+        let (_, p) = arrange(segs.clone(), measure, 96, 239 + 24);
+        assert!(p.fits && p.dropped == 3, "{p:?}");
+        let (_, p) = arrange(segs.clone(), measure, 96, 239 + 23);
+        assert!(!p.fits, "1 px 좁으면 핵심이 넘친다");
+        // 높이 20 이면 간격·여백도 줄어든다: 간격 3+3+3+5 + 여백 9×2
+        let narrow = |s: &Seg| s.text.chars().count() as i32 * 7;
+        assert_eq!(core_width(&segs, narrow, Metric::new(96, 20)), 7 + 49 + 7 + 14 + 77 + 3 + 3 + 3 + 5 + 18);
+    }
+
+    /// 작은·큰 알약에서도 자기 검사 지점은 보이는 알약 바깥이다(창이 보이는 알약보다 크지 않다 — 오버레이 함정).
+    #[test]
+    fn probes_follow_custom_geometry() {
+        for sz in [size(200, 18, 0), size(900, 40, 1000), size(300, 22, 640)] {
+            for dpi in [96u32, 144] {
+                let g = pill_geometry(dpi, MON, sz, 0, false);
+                assert_eq!((g.width(), g.height()), (g.pill_rect().right - g.pill_rect().left, g.pill_h), "창 = 보이는 알약");
+                for p in probe_points(&g) {
+                    let inside = crate::win::rect_contains(&g.pill_rect(), p.pt);
+                    assert_eq!(inside, p.expect_self || p.name.starts_with("corner"), "{sz:?} dpi {dpi} {}", p.name);
+                }
+            }
+        }
+    }
+
+    /// 띠 높이 = 높이 설정 (R-047). 덱 기준 자리는 띠 가운데 360 DIP 그대로, 자기 검사 아래 지점은 새 높이를 따른다.
+    #[test]
+    fn strip_uses_height_setting_only() {
+        let band = strip_band(120, 20, MON);
+        assert_eq!(band, RECT { left: 0, top: 0, right: 1920, bottom: 25 });
+        let g = strip_geometry(120, 20, band);
+        assert_eq!((g.pill_h, g.h_dip, g.rect.bottom), (25, 20, 25));
+        let a = g.pill_rect();
+        assert_eq!(a.right - a.left, 450, "기준 자리 폭은 360 DIP 그대로(폭 설정은 띠에 쓰지 않는다)");
+        for p in probe_points(&g) {
+            assert_eq!(crate::win::rect_contains(&g.rect, p.pt), p.expect_self, "{}", p.name);
+        }
+        assert_eq!(strip_band(96, 28, MON), RECT { left: 0, top: 0, right: 1920, bottom: 28 }, "기본 = R-047 이전");
     }
 }

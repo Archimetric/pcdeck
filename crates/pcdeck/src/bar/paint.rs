@@ -57,7 +57,7 @@ fn draw(hdc: HDC, b: &BarState) {
             let y = (g.pill_h - th) / 2;
             if s.chip {
                 // ② 모드 자리 바탕 (R7-S1 C안: 막대 바탕 위 강조색 16% + 강조색 글자, 글자 위아래 2 DIP, 둥근 끝)
-                let pad = win::px(g.dpi, 2.0);
+                let pad = g.metric().px(2.0); // R-047: 막대 높이를 따라 함께 줄어들고 커진다
                 let r = RECT { left: x, top: (y - pad).max(1), right: x + sw, bottom: (y + th + pad).min(g.pill_h - 1) };
                 let brush = CreateSolidBrush(theme::c(theme::get(Color::ChipFill)));
                 let ob = SelectObject(mem, HGDIOBJ(brush.0));
