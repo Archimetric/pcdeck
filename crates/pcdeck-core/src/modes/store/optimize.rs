@@ -8,6 +8,7 @@
 use super::super::types::*;
 use super::{PresetInput, get_preset, insert_preset};
 use crate::modes::validate::OPTIMIZE_PRESET_NAME;
+use crate::settings::defs::{CONSUMER_MODE_ENGINE, OPTIMIZE_BASELINE_KEY};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 내장 일괄 최적화 모드 번호(없으면 `None`).
@@ -89,6 +90,22 @@ pub fn set_trim_recheck(conn: &Connection, run_id: i64, avail_bytes: i64) -> rus
         params![run_id, avail_bytes],
     )?;
     Ok(n == 1)
+}
+
+/// 저장된 기준 상태 원문(내부 키 `optimize_baseline_json`). 행이 없으면 `None`.
+pub fn baseline_raw(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE setting_key = ?1", params![OPTIMIZE_BASELINE_KEY], |r| r.get(0)).optional()
+}
+
+/// 기준 상태를 쓴다(내부 키 — `config.set` 으로는 못 바꾼다). 쓰는 쪽이 곧 소비 모듈이라 적용 확인도 같이 남긴다.
+pub fn set_baseline(conn: &Connection, json: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (setting_key, value, updated_at_ms, consumer, applied_at_ms, applied_by) VALUES (?1, ?2, ?3, ?4, ?3, ?4) \
+         ON CONFLICT(setting_key) DO UPDATE SET value = excluded.value, updated_at_ms = excluded.updated_at_ms, \
+         consumer = excluded.consumer, applied_at_ms = excluded.applied_at_ms, applied_by = excluded.applied_by",
+        params![OPTIMIZE_BASELINE_KEY, json, now_ms, CONSUMER_MODE_ENGINE],
+    )?;
+    Ok(())
 }
 
 /// 내장 모드의 최근 실행 번호(①·② 모두, 새것부터).

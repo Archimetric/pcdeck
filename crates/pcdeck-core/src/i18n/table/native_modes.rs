@@ -64,6 +64,7 @@ pub const ENTRIES: &[Text] = &[
     t("native.modes.bar.reverting", "{t} 되돌리는 중", "Undoing {t}"),
     // 일괄 최적화 이름이 들어가는 문장은 별도 키 — 영어는 이름 자리에 "Free memory" 를 끼우면 문장이 깨진다("Running Free memory ①")
     t("native.modes.bar.optimizing", "일괄 최적화 {step} 실행 중", "Freeing memory — step {step}"),
+    t("native.modes.bar.baseline", "기준 상태로 정리 중", "Back to baseline"),
     t("native.modes.line.applying", "{t} 적용 중 — 프로그램이 닫히기를 기다립니다", "Applying {t} — waiting for apps to close"),
     t("native.modes.line.optimizing", "{bar} — 끝날 때까지 다른 모드는 누를 수 없습니다", "{bar} · other modes on hold"),
     t("native.modes.elapsed", "{t} {n}분", "{t} {n} min"),

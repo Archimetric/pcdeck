@@ -404,6 +404,45 @@ fn real_ignoring_program_times_out_and_windowless_process_is_refused() {
     n.stop();
 }
 
+/// R-048 (F-18.11~F-18.13): 진짜 창 목록으로 — 기준 저장 뒤 켠 시험 창만 닫을 수 있다고 나오고, 고른 것만 닫힌다. 체크를 끈 앱·기준
+/// 앱·창 없는 앱은 살아 있고, "저장할까요?" 를 띄운 앱은 강제 종료 없이 남는다. 이 판정자는 회의 여부를 모르므로 ① 은 건너뛴다
+/// (= 다른 프로세스의 작업 집합을 건드리지 않는다). 되돌리기는 하지 않는다: 이 길은 실행 인자 없이 다시 여는데, 시험 프로그램을 인자
+/// 없이 열면 시험 전체가 돈다 — 가짜 세계 시험(`optimize_baseline.rs`)과 ② 의 실동작 시험이 본다.
+#[test]
+fn real_baseline_run_closes_only_the_picked_new_windows() {
+    let home = common::test_home("modes-real-baseline");
+    let dir = common::fresh_dir("modes-real-baseline-fx");
+    let mut base = Fixture::spawn(&dir, "obey", 1);
+    let e = engine(&home, &[base.pid()]);
+    e.optimize_baseline_save(&Requester::user(), false).unwrap();
+    drop(e); // 다시 시작한 것과 같다 — 기준은 남는다
+
+    let mut picked = Fixture::spawn(&dir, "obey", 2);
+    let mut unchecked = Fixture::spawn(&dir, "obey", 3);
+    let mut dialog = Fixture::spawn(&dir, "dialog", 4);
+    let mut hidden = Fixture::spawn(&dir, "nowindow", 5);
+    let windowed = WinOs::new().windowed_pids().unwrap();
+    for f in [&base, &picked, &unchecked, &dialog] {
+        assert!(windowed.contains(&f.pid()), "보이는 시험 창: {}", f.name);
+    }
+    assert!(!windowed.contains(&hidden.pid()) && !windowed.contains(&std::process::id()));
+
+    let e = engine(&home, &[base.pid(), picked.pid(), unchecked.pid(), dialog.pid(), hidden.pid()])
+        .with_optimize_settle(Duration::ZERO);
+    let p = e.optimize_preview_baseline().unwrap();
+    let offered: BTreeSet<&str> = p.lines.iter().map(|l| l.exe_name.as_str()).collect();
+    assert_eq!(offered, BTreeSet::from([picked.name.as_str(), unchecked.name.as_str(), dialog.name.as_str()]), "이중 확인: 시험 창뿐");
+    assert_eq!(p.skipped.no_window, 1);
+
+    let r = e.optimize_apply_baseline(&Requester::user(), p.token.as_deref(), &[picked.name.clone(), dialog.name.clone()]).unwrap();
+    assert!(picked.wait_exit(Duration::from_secs(5)), "고른 창은 닫힌다");
+    assert!(base.alive() && unchecked.alive() && hidden.alive(), "기준 앱·체크를 끈 앱·창 없는 앱은 그대로");
+    assert!(dialog.alive(), "저장 확인을 띄운 앱은 강제로 닫지 않는다");
+    assert_eq!((r.close.summary.success, r.close.summary.refused), (1, 1));
+    assert_eq!(r.close.summary.needs_attention, [dialog.name.clone()]);
+    assert_eq!(r.trim, pcdeck_core::modes::optimize::TrimPart::Skipped(pcdeck_core::modes::optimize::TrimSkip::Meeting));
+}
+
 #[test]
 fn real_throttle_sets_idle_plus_ecoqos_and_revert_restores_exact_prior_values() {
     let dir = common::fresh_dir("modes-real-throttle");

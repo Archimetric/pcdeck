@@ -14,8 +14,8 @@
 //! - 엔진이 없으면(안전 모드·DB 를 못 엶) 요청은 곧바로 오류 응답(같은 게시 경로 — 언제나 비동기).
 //!
 //! ## 일괄 최적화 (R2c-T3a)
-//! - `optimize.*`(IF-09)도 같은 두 줄을 탄다: `optimize.apply`(① 은 "10초 뒤" 값을 기다려 10초 이상, ② 는 닫기 대기)는
-//!   느린 줄, 나머지(미리보기·목록·저장·기록)는 빠른 줄. 처리는 core `modes::optimize::handler::handle` 한 곳 — 실행 함수를
+//! - `optimize.*`(IF-09)도 같은 두 줄을 탄다: `optimize.apply`(① 은 "10초 뒤" 값을 기다려 10초 이상, ② 는 닫기 대기)와
+//!   `optimize.baseline_apply`(닫기 + ①, R-048)는 느린 줄, 나머지(미리보기·목록·저장·기록)는 빠른 줄. 처리는 core `modes::optimize::handler::handle` 한 곳 — 실행 함수를
 //!   직접 부르지 않는다(core 시험 `only_the_screen_command_handler_calls_the_optimize_apply_functions`).
 //! - ① 의 5분 뒤 값(F-18.7·D-3)은 **느린 줄의 한 번짜리 예약**([`schedule_trim_recheck`])이다. 새 스레드·타이머를
 //!   만들지 않는다: 느린 줄이 예약 목록을 들고 `recv_timeout` 으로 가장 이른 시각까지 기다린다(상주 메모리 —
@@ -81,7 +81,7 @@ impl Job {
         match self {
             Job::Recover | Job::TrimRecheck { .. } => true,
             Job::AckSettings => false,
-            Job::Optimize(c) => matches!(c, OptimizeCommand::Apply { .. }),
+            Job::Optimize(c) => matches!(c, OptimizeCommand::Apply { .. } | OptimizeCommand::BaselineApply { .. }),
             Job::Command(c) | Job::CountdownCommand(c, _) => matches!(
                 c,
                 ModeCommand::Apply { .. }

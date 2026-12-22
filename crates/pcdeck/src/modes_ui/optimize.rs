@@ -16,6 +16,9 @@
 //! 카드 버튼 처리([`on_button`]) 뿐이다. [`open`](알림 링크·패널·시험 제어가 부름)은 미리보기만 묻는다 — 아래 시험이 소스로
 //! 확인한다.
 //!
+//! 기준 상태로 되돌리기(R-048)는 같은 카드의 갈래다 — 흐름 [`super::optimize_baseline`], 글 [`super::optimize_baseline_model`].
+//! 그 실행 명령(`BaselineApply`)도 그 파일의 비공개 함수 한 곳에서만 만들고, 아래 시험이 함께 본다.
+//!
 //! 나눈 파일(R2c-T4 A3 — 동작 변화 없음): 카드 상태 [`super::optimize_state`], 실행 응답·결과·5분 뒤 값
 //! [`super::optimize_result`]. 둘 다 실행 명령을 만들지 않는다(아래 시험이 함께 본다).
 
@@ -23,6 +26,7 @@ use super::card::{BTN_DPI, BTN_TIMEOUT, CardKind};
 use super::flow::{changed, close_card, put_card};
 use super::model::Busy;
 use super::optimize_model as om;
+use super::{optimize_baseline as baseline, optimize_baseline_model as bm};
 use super::optimize_result::on_applied;
 use super::worker::{self, OptimizeResult};
 use crate::app::{self, log, with};
@@ -60,6 +64,7 @@ pub(super) fn request_previews(generation: u64) {
     for step in [Step::Trim, Step::Close] {
         worker::submit_optimize(OptimizeCommand::Preview { step }, Box::new(move |r| on_preview(generation, step, r)));
     }
+    baseline::request_info(generation);
 }
 
 fn on_preview(generation: u64, step: Step, r: OptimizeResult) {
@@ -73,7 +78,7 @@ fn on_preview(generation: u64, step: Step, r: OptimizeResult) {
     };
     let live = with(|a| {
         let Some(c) = a.modes.optimize.as_mut().filter(|c| c.generation == generation) else { return false };
-        if !matches!(c.phase, OptPhase::Preview | OptPhase::ConfirmMeeting) {
+        if !matches!(c.phase, OptPhase::Preview | OptPhase::ConfirmMeeting | OptPhase::BaselineReplace | OptPhase::BaselinePreview) {
             return false;
         }
         match (&section, step) {
@@ -113,7 +118,8 @@ fn on_preview(generation: u64, step: Step, r: OptimizeResult) {
         )),
         Err(e) => log(&format!("optimize-preview-failed step={} generation={generation} live={live} msg={e}", step.as_str())),
     }
-    if live {
+    // 기준 상태 갈래에 있는 동안 온 값은 담아만 둔다([돌아가기] 로 갈 카드)
+    if live && with(|a| a.modes.optimize.as_ref().is_some_and(|c| matches!(c.phase, OptPhase::Preview | OptPhase::ConfirmMeeting))) == Some(true) {
         render();
     }
 }
@@ -129,13 +135,17 @@ pub(super) fn render() -> bool {
         let c = a.modes.optimize.as_ref()?;
         let masked = a.presentation_active;
         let card = match &c.phase {
-            OptPhase::Preview => om::preview_card(&c.trim, &c.close, masked, c.note.as_deref()),
+            OptPhase::Preview => bm::with_baseline(om::preview_card(&c.trim, &c.close, masked, c.note.as_deref()), &c.baseline),
             OptPhase::ConfirmMeeting => match &c.trim {
                 Some(Ok(p)) => om::confirm_card(p),
                 _ => om::preview_card(&c.trim, &c.close, masked, c.note.as_deref()),
             },
             OptPhase::Running(s) => om::running_card(*s),
             OptPhase::Result(v) => om::result_card(v, masked),
+            OptPhase::BaselineReplace => bm::replace_card(&c.baseline),
+            OptPhase::BaselinePreview => bm::preview_card(&c.baseline, masked),
+            OptPhase::BaselineRunning => bm::running_card(),
+            OptPhase::BaselineResult(v) => bm::result_card(v, masked),
         };
         Some(card)
     }) else {
@@ -214,6 +224,7 @@ pub fn on_button(id: u8) {
             app::close_panel("open_dashboard_optimize");
             links::open_dashboard(DashboardTab::Optimize);
         }
+        id if bm::owns(id) => baseline::on_button(id),
         BTN_DPI => close_card(CardKind::Preview, "dpi_changed"),
         BTN_TIMEOUT => close_card(CardKind::Preview, "timeout"),
         _ => close_card(CardKind::Preview, "optimize_dismiss"),
@@ -299,6 +310,7 @@ mod tests {
             ("modes_ui/flow.rs", include_str!("flow.rs")),
             ("modes_ui/optimize_result.rs", include_str!("optimize_result.rs")),
             ("modes_ui/optimize_state.rs", include_str!("optimize_state.rs")),
+            ("modes_ui/optimize_baseline.rs", include_str!("optimize_baseline.rs")),
             ("app/tray_menu.rs", include_str!("../app/tray_menu.rs")),
             ("links.rs", include_str!("../links.rs")),
         ] {
@@ -325,6 +337,55 @@ mod tests {
             // `{ step…` 또는 줄 끝 `{`(여러 줄로 채움) = 만들기, `{ .. }` = 모양 비교
             rest.strip_prefix('{').is_some_and(|r| r.trim_start().chars().next().is_none_or(|c| c.is_ascii_alphabetic()))
         })
+    }
+
+    /// 기준 상태 쪽 명령을 만드는 줄인가 — `{ .. }` 모양 비교는 아니다.
+    fn constructs(line: &str, variant: &str, wire: &str) -> bool {
+        if line.trim_start().starts_with("//") {
+            return false;
+        }
+        line.contains(wire)
+            || line.match_indices(variant).any(|(i, m)| {
+                let rest = line[i + m.len()..].trim_start();
+                rest.strip_prefix('{').is_some_and(|r| r.trim_start().chars().next().is_none_or(|c| c.is_ascii_alphabetic()))
+            })
+    }
+
+    /// R-048: 기준 상태 실행·저장 명령도 앱 크레이트 전체에서 만드는 곳이 하나씩이고, 그 함수를 부르는 곳은 카드 버튼 처리뿐이다.
+    #[test]
+    fn whole_app_crate_builds_the_baseline_commands_only_behind_card_buttons() {
+        let mut files = Vec::new();
+        product_sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        for (variant, wire) in [
+            ("OptimizeCommand::BaselineApply", "\"optimize.baseline_apply\""),
+            ("OptimizeCommand::BaselineSave", "\"optimize.baseline_save\""),
+        ] {
+            let hits: Vec<String> = files
+                .iter()
+                .flat_map(|(n, code)| code.lines().filter(|l| constructs(l, variant, wire)).map(move |l| format!("{n}: {}", l.trim())))
+                .collect();
+            assert_eq!(hits.len(), 1, "{variant}: {hits:?}");
+            assert!(hits[0].starts_with("src/modes_ui/optimize_baseline.rs:"), "{hits:?}");
+            // 대조군
+            assert!(constructs(&format!("    submit({variant} {{ x }});"), variant, wire));
+            assert!(constructs(&format!("    submit({variant} {{"), variant, wire));
+            assert!(constructs(&format!("    let r = {wire};"), variant, wire));
+            assert!(!constructs(&format!("    matches!(c, {variant} {{ .. }})"), variant, wire));
+        }
+        let me = include_str!("optimize_baseline.rs");
+        assert!(body_of(me, "fn start_run(").contains("OptimizeCommand::BaselineApply"));
+        assert!(me.contains("\nfn start_run(") && me.contains("\nfn save("), "비공개 — 다른 파일에서 부를 수 없다");
+        let buttons = body_of(me, "pub(super) fn on_button(");
+        let calls = |src: &str, f: &str| {
+            src.lines().filter(|l| !l.trim_start().starts_with("//") && l.contains(f) && !l.contains(&format!("fn {f}"))).count()
+        };
+        assert_eq!((calls(me, "start_run("), calls(buttons, "start_run(")), (1, 1));
+        assert_eq!((calls(me, "save("), calls(buttons, "save(")), (2, 2), "없을 때 바로 · 확인 뒤");
+        // 카드 버튼 처리로 들어오는 길도 하나
+        let entry: usize = files.iter().map(|(_, code)| calls(code, "baseline::on_button(")).sum();
+        assert_eq!(entry, 1);
+        let mine = &include_str!("optimize.rs")[..include_str!("optimize.rs").find("#[cfg(test)]").unwrap()];
+        assert_eq!(calls(body_of(mine, "pub fn on_button("), "baseline::on_button("), 1);
     }
 
     /// `#[cfg(test)]` 이 붙은 항목(시험 모듈·시험 전용 함수·`mod x;`)만 뺀 제품 코드. 항목 끝은 중괄호 짝으로 찾는다

@@ -7,6 +7,13 @@
 //! - `EnumWindows` 는 최상위 창만 열거한다(자식 창 제외). 소유자가 있는 창(대화상자·도구 창)은 소유자와 함께
 //!   닫히므로 요청은 **보이는·소유자 없는** 창에만 보낸다.
 //!
+//! 기준 상태 미리보기의 "보이는 창이 있는가"([`windowed_pids`], R-048 — 2026-12-22 대조, sdk-api `nf-winuser-iswindowvisible`·
+//! `ne-dwmapi-dwmwindowattribute`):
+//! - `IsWindowVisible` 은 `WS_VISIBLE` 스타일만 본다 — 화면에 안 보여도 참일 수 있다.
+//! - `DWMWA_CLOAKED`(Windows 8 부터)는 창이 가려진(cloaked) 이유를 준다: 1 앱, 2 셸, 4 소유자에게서 물려받음, 0 = 가려지지 않음.
+//!   멈춰 둔 스토어 앱·입력기 창처럼 스타일만 "보임" 인 창을 이것으로 뺀다. 읽지 못하면 안 보이는 것으로 본다. 다른 가상
+//!   데스크톱의 창도 가려진 창으로 읽혀 빠질 것으로 본다(추정 — 이 문서에는 없고 실제로 확인하지 못했다).
+//!
 //! 판정: 창 있는 인스턴스가 모두 끝나면 성공. `timeout_ms` 가 지나면 거부 — 그동안 그 프로세스에 **새** 최상위
 //! 창이 보였으면 `dialog_suspected`(확인 창 추정, 휴리스틱 — 문구가 "추정"), 아니면 `timeout`. 창이 하나도
 //! 없으면 `no_window`. 어떤 경우에도 강제 종료로 넘어가지 않는다(I5).
@@ -17,6 +24,7 @@ use crate::modes::os::{ActFail, Instance};
 use crate::modes::types::reason;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::PROCESS_SYNCHRONIZE;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
@@ -32,7 +40,8 @@ pub struct TopWindow {
 }
 
 struct EnumCtx<'a> {
-    pids: &'a [u32],
+    /// `None` = 모든 프로세스
+    pids: Option<&'a [u32]>,
     out: Vec<TopWindow>,
 }
 
@@ -43,7 +52,7 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: hwnd 는 EnumWindows 가 준 창, pid 는 지역 변수.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     // SAFETY: 위와 같다.
-    if ctx.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+    if ctx.pids.is_none_or(|p| p.contains(&pid)) && unsafe { IsWindowVisible(hwnd) }.as_bool() {
         // SAFETY: 위와 같다. 소유자가 없으면 Err 또는 NULL.
         let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|h| !h.is_invalid());
         ctx.out.push(TopWindow { hwnd: hwnd.0 as isize, pid, owned });
@@ -53,10 +62,42 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
 /// 이 프로세스들의 보이는 최상위 창.
 pub fn top_windows(pids: &[u32]) -> Vec<TopWindow> {
+    enum_windows(Some(pids)).0
+}
+
+/// 반환: (창들, 끝까지 훑었는가).
+fn enum_windows(pids: Option<&[u32]>) -> (Vec<TopWindow>, bool) {
     let mut ctx = EnumCtx { pids, out: Vec::new() };
     // SAFETY: 콜백은 ctx 를 이 호출 동안만 쓴다.
-    let _ = unsafe { EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut EnumCtx<'_> as isize)) };
-    ctx.out
+    let done = unsafe { EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut EnumCtx<'_> as isize)) }.is_ok();
+    (ctx.out, done)
+}
+
+/// 가려지지(cloaked) 않았는가. 읽지 못하면 거짓.
+fn uncloaked(hwnd: isize) -> bool {
+    let mut cloaked = u32::MAX;
+    // SAFETY: 출력은 DWORD 하나(4바이트)이고 이 스택에 있다. 창이 그 사이 사라졌으면 오류로 돌아온다.
+    let r = unsafe {
+        DwmGetWindowAttribute(
+            HWND(hwnd as *mut _),
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    r.is_ok() && cloaked == 0
+}
+
+/// 화면에 실제로 보이는·소유자 없는 최상위 창을 가진 프로세스 번호(중복 없음). [`close`] 가 요청을 보내는 창의 부분집합이다.
+pub fn windowed_pids() -> Result<Vec<u32>, ActFail> {
+    let (windows, done) = enum_windows(None);
+    if !done {
+        return Err(ActFail::new(reason::OS_ERROR));
+    }
+    let mut pids: Vec<u32> = windows.iter().filter(|w| !w.owned && uncloaked(w.hwnd)).map(|w| w.pid).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(pids)
 }
 
 pub(super) fn close(instances: &[Instance], timeout_ms: u32) -> Result<(), ActFail> {

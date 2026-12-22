@@ -3,7 +3,7 @@
 //! | 파일 | 기능 | API |
 //! |---|---|---|
 //! | [`procs`] | 프로세스 목록·번호+생성 시각 확인·경로·생존 | Toolhelp(수집기 재사용), `OpenProcess`, `GetProcessTimes`, `QueryFullProcessImageNameW`, `WaitForSingleObject` |
-//! | [`close`] | 정상 종료 요청·대기·확인 창 추정 | `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetWindow(GW_OWNER)`, `PostMessageW(WM_CLOSE)` |
+//! | [`close`] | 정상 종료 요청·대기·확인 창 추정 | `EnumWindows`, `GetWindowThreadProcessId`, `IsWindowVisible`, `GetWindow(GW_OWNER)`, `PostMessageW(WM_CLOSE)`, `DwmGetWindowAttribute(DWMWA_CLOAKED)`(R-048 읽기) |
 //! | [`throttle`] | 효율 모드 지정·복원 | `Get/SetProcessInformation(ProcessPowerThrottling)`, `Get/SetPriorityClass` |
 //! | [`power`] | 전원 구성표 | `PowerEnumerate`, `PowerGetActiveScheme`, `PowerSetActiveScheme` |
 //! | [`awake`] | 절전 방지 | `SetThreadExecutionState` |
@@ -142,6 +142,10 @@ impl ModeOs for WinOs {
 
     fn working_set(&self, pid: u32, created: u64) -> Result<i64, ActFail> {
         trim::working_set(pid, created)
+    }
+
+    fn windowed_pids(&self) -> Result<Vec<u32>, ActFail> {
+        close::windowed_pids()
     }
 
     fn trim_cleared(&self, target: &ClearedInstance) -> Result<(), ActFail> {

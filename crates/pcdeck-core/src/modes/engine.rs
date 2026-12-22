@@ -16,6 +16,7 @@
 //! | `optimize_trim` | 일괄 최적화 ① 미리보기·적용(기록까지) (R2c-T2) |
 //! | `optimize_recheck` | ① 의 5분 뒤 값·그 시각 설정 (R2c-T2) |
 //! | `optimize_trim_run` | ① 의 기록 후 실행·마감(10초 뒤 값) (R2c-T2) |
+//! | `optimize_baseline` | 기준 상태로 되돌리기: 기준 저장·미리보기·실행(`apply` + ① 재사용) (R-048) |
 //! | `optimize_close` | 일괄 최적화 ② 미리보기·적용(`apply` 재사용)·목록 읽기/저장·보호 목록 (R2c-T2) |
 //!
 //! # 잠금
@@ -39,6 +40,7 @@
 mod act;
 mod apply;
 mod edit;
+mod optimize_baseline;
 mod optimize_close;
 mod optimize_common;
 mod optimize_recheck;
@@ -94,6 +96,17 @@ struct IssuedToken {
     preset_id: i64,
     preset_updated_at_ms: i64,
     issued_at_ms: i64,
+    /// `TokenScope::Baseline` 만
+    offer: Option<BaselineOffer>,
+}
+
+/// 기준 상태 미리보기가 사용자에게 **보여 준** 것 — 실행은 이 안의 이름만 받는다(F-18.13).
+#[derive(Clone, Debug)]
+struct BaselineOffer {
+    /// 닫을 수 있다고 보인 실행 파일 이름
+    names: Vec<String>,
+    /// 그때의 `optimize_baseline_json` 원문 — 기준이 바뀌면 토큰은 만료
+    baseline_raw: String,
 }
 
 /// 확인 토큰이 허락하는 것. 모드 토큰(`modes.preview`·일괄 최적화 ② 미리보기 — 모드 번호·내용에 묶임)과 일괄 최적화
@@ -102,6 +115,8 @@ struct IssuedToken {
 enum TokenScope {
     Preset,
     Trim,
+    /// 기준 상태로 되돌리기(R-048) — [`BaselineOffer`] 에 묶인다
+    Baseline,
 }
 
 pub struct Engine {

@@ -16,6 +16,9 @@
 //! (`heavy_only` — 전원·절전 방지·동기화 앱·효율 모드는 DB 를 손으로 고쳐도 계획에 들어가지 않는다), 마무리 전에
 //! "10초 뒤" 를 기다린다(F-18.7). 일반 `apply` 는 `optimize` 모드를 거부한다(자동 적용·트리거·알림 경로 포함 — F-18.9).
 //!
+//! 기준 상태로 되돌리기(R-048, F-18.13)도 [`Via::Baseline`] 로 이 함수를 탄다 — 항목은 저장된 목록이 아니라 카드에서 고른 이름이고
+//! (`optimize_baseline.rs` 머리말), 앞선 `active` 일괄 최적화 실행은 3 의 같은 트랜잭션에서 끝낸다(F-18.14).
+//!
 //! 불변식: I6·F-02.15 는 `planning` 자리(다른 적용은 기다렸다 다시 확인, 되돌리기는 거부)와 3 의 재확인으로, I1 은
 //! 3 의 한 트랜잭션으로 지킨다. 계획 중에 오류·중단이 나면 자리는 [`PlanningSlot`] 이 비운다(DB 에는 아무것도 없다).
 
@@ -26,7 +29,7 @@ use super::super::state::{self, Transition};
 use super::super::store::{self, NewAction, NewRun, RunUpdate};
 use super::super::summary;
 use super::super::types::*;
-use super::{ApplyOutcome, Engine, ModeError, Requester, ack_user_list, log_mode, trigger_names};
+use super::{ApplyOutcome, Engine, Gate, ModeError, Requester, ack_user_list, log_mode, trigger_names};
 use crate::json::{self, Value};
 
 /// 기록된 대기 동작 한 개: (행 id, seq, 종류, 대상, `before_state_json` 값).
@@ -34,11 +37,13 @@ pub(super) type Recorded = (i64, i64, ActionType, String, Value);
 
 /// 적용이 들어온 길.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Via {
+pub(super) enum Via<'a> {
     /// 작업 모드(`modes.apply`·자동 적용·알림 버튼) — `optimize` 모드는 거부
     Mode,
     /// 일괄 최적화 ②(`optimize.apply(close)`) — `optimize` 모드만
     Optimize,
+    /// 기준 상태로 되돌리기(`optimize.baseline_apply`) — 카드에서 체크된 이름만 닫는다
+    Baseline(&'a [String]),
 }
 
 /// 일괄 최적화 ② 의 계획 재료: 닫기 항목만, 전원·절전 방지·동기화 앱·트리거 없음.
@@ -93,24 +98,33 @@ impl Engine {
         preset_id: i64,
         req: &Requester,
         token: Option<&str>,
-        via: Via,
+        via: Via<'_>,
     ) -> Result<ApplyOutcome, ModeError> {
+        let optimize = via != Via::Mode;
+        let check = |gate: &Gate, conn: &rusqlite::Connection, preset: &Preset, now: i64| match via {
+            Via::Baseline(names) => Self::check_baseline_pick(gate, conn, token, names, now),
+            _ if req.needs_token() => Self::check_token(gate, preset, token, now),
+            _ => Ok(()),
+        };
         // 1. 짧은 잠금: 확인 + 계획 자리 잡기
         let (preset, jinput) = {
             let mut gate = self.gate_when_not_planning()?;
             let db = self.db();
             let conn = db.conn();
             let preset = store::get_preset(conn, preset_id)?.ok_or(ModeError::PresetNotFound)?;
-            match (via, preset.kind == PresetKind::Optimize) {
-                (Via::Mode, true) => return Err(ModeError::InvalidState("modes.err.optimize_separate")),
-                (Via::Optimize, false) => return Err(ModeError::InvalidState("modes.err.not_optimize_list")),
+            match (optimize, preset.kind == PresetKind::Optimize) {
+                (false, true) => return Err(ModeError::InvalidState("modes.err.optimize_separate")),
+                (true, false) => return Err(ModeError::InvalidState("modes.err.not_optimize_list")),
                 _ => {}
             }
-            if via == Via::Optimize && gate.busy_run.is_some() {
+            if optimize && gate.busy_run.is_some() {
                 // ① 이 진행 중이면 같은 내장 모드의 그 실행을 ② 의 "이미 있는 실행" 으로 돌려주지 않는다
                 return Err(ModeError::EngineBusy);
             }
-            if let Some(run) = store::open_run_for_preset(conn, preset_id)? {
+            // 기준 상태 실행은 앞선 실행을 돌려받지 않는다 — `active` 면 3 에서 넘겨받고, `applying` 이면 아래에서 바쁨
+            if !matches!(via, Via::Baseline(_))
+                && let Some(run) = store::open_run_for_preset(conn, preset_id)?
+            {
                 if via == Via::Optimize && store::optimize::is_trim_run(conn, run.id)? {
                     return Err(ModeError::EngineBusy);
                 }
@@ -124,9 +138,7 @@ impl Engine {
             {
                 return Err(ModeError::EngineBusy);
             }
-            if req.needs_token() {
-                Self::check_token(&gate, &preset, token, crate::now_ms())?;
-            }
+            check(&gate, conn, &preset, crate::now_ms())?;
             let jinput = JudgeInput {
                 user_list_json: store::protected_extra_raw(conn)?,
                 trigger_names: trigger_names(&preset.triggers),
@@ -138,10 +150,18 @@ impl Engine {
 
         // 2. 잠금 밖: 계획(첫 번째 판정). 이 적용 하나의 판정 세션 — 동작마다의 실행 직전 재판정도 함께 쓴다(I7)
         let mut session = self.judge.session();
-        let plan_from = if via == Via::Optimize { heavy_only(&preset) } else { preset.clone() };
+        let plan_from = match via {
+            Via::Mode => preset.clone(),
+            Via::Optimize => heavy_only(&preset),
+            Via::Baseline(names) => super::optimize_baseline::close_only_preset(&preset, names),
+        };
         let plan = plan::build(&plan_from, self.os.as_ref(), session.as_mut(), &jinput)?;
         if plan.actions.is_empty() {
             return Err(ModeError::PresetEmpty);
+        }
+        if matches!(via, Via::Baseline(_)) && !plan.has_work() {
+            // 닫을 것이 없는데 기록하면 앞선 실행의 [되돌리기] 만 잃는다
+            return Err(ModeError::NothingToClose);
         }
         let mem = self.os.memory();
 
@@ -168,11 +188,22 @@ impl Engine {
                 return Err(ModeError::EngineBusy);
             }
             let now = crate::now_ms();
-            if req.needs_token() {
-                // 소모 전에 한 번 더 검사(유효 시간은 이 시각 기준) — 실패하면 아무것도 쓰지 않는다
-                Self::check_token(&gate, &preset, token, now)?;
-            }
+            // 소모 전에 한 번 더 검사(유효 시간은 이 시각 기준) — 실패하면 아무것도 쓰지 않는다
+            check(&gate, conn, &preset, now)?;
+            let replaced: Vec<Run> = if matches!(via, Via::Baseline(_)) {
+                let active = store::runs_in_states(conn, &[RunState::Active])?;
+                active.into_iter().filter(|r| r.preset_id == Some(preset_id)).collect()
+            } else {
+                Vec::new()
+            };
             let tx = conn.transaction()?;
+            for old in &replaced {
+                let to = state::next(old.state, Transition::Replace).ok_or(ModeError::InvalidState("modes.err.transition"))?;
+                if !store::update_run(&tx, old.id, old.state, &RunUpdate::state(to))? {
+                    return Err(ModeError::InvalidState("modes.err.unexpected_state"));
+                }
+                log_mode(&tx, req, old.id, "completed", old.refused_count, old.failed_count, now)?;
+            }
             let run_id = store::insert_run(
                 &tx,
                 &NewRun {
@@ -207,6 +238,9 @@ impl Engine {
                 }
             }
             tx.commit()?;
+            for old in &replaced {
+                gate.recovery.remove(&old.id); // 끝난 실행은 복구 안내에서도 뺀다
+            }
             // 계획이 기록된 뒤에만 토큰을 쓴다(한 번 — 성공한 적용 기준)
             if req.needs_token() {
                 Self::take_token(&mut gate, token);
@@ -220,7 +254,7 @@ impl Engine {
         };
         slot.release();
 
-        let settle = if via == Via::Optimize { Some(self.optimize_settle) } else { None };
+        let settle = if optimize { Some(self.optimize_settle) } else { None };
         let result = self.execute_apply(run_id, &recorded, req, &jinput, session.as_mut(), settle);
         let mut gate = self.gate();
         gate.busy_run = None;

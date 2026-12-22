@@ -350,16 +350,24 @@ impl LocalOffset {
         LocalOffset { tz: (r != u32::MAX).then_some(tz) }
     }
 
-    pub fn minutes(&self, ms: i64) -> Option<i32> {
+    /// 그 시각의 현지 날짜·시각(R-048 저장한 기준 줄도 쓴다).
+    pub fn local(&self, ms: i64) -> Option<SYSTEMTIME> {
         let tz = self.tz.as_ref()?;
         let ft = to_filetime(ms)?;
-        let (mut utc, mut local, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
         // SAFETY: 입력·출력 구조체는 이 스택에 있다.
         unsafe {
             FileTimeToSystemTime(&ft, &mut utc).ok()?;
             SystemTimeToTzSpecificLocalTimeEx(Some(tz), &utc, &mut local).ok()?;
-            SystemTimeToFileTime(&local, &mut out).ok()?;
         }
+        Some(local)
+    }
+
+    pub fn minutes(&self, ms: i64) -> Option<i32> {
+        let local = self.local(ms)?;
+        let mut out = FILETIME::default();
+        // SAFETY: 입력·출력 구조체는 이 스택에 있다.
+        unsafe { SystemTimeToFileTime(&local, &mut out) }.ok()?;
         // 초 아래(밀리초)는 SYSTEMTIME 에 남으므로 차이는 분 단위로 떨어진다
         i32::try_from((from_filetime(out) - ms).div_euclid(60_000)).ok()
     }

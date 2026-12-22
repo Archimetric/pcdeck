@@ -48,6 +48,7 @@ pub const ENTRIES: &[Text] = &[
     t("request.exe_name_shape", "exe_name 은 실행 파일 이름(예: chrome.exe)이어야 합니다", "exe_name must be an executable file name (for example chrome.exe)"),
     t("request.restore_policy_invalid", "restore_policy 가 올바르지 않습니다", "restore_policy is not valid"),
     t("request.step_values", "step 은 trim 또는 close 입니다", "step must be trim or close"),
+    t("request.baseline_names", "names 는 실행 파일 이름 1~10개의 배열이어야 합니다", "names must be an array of 1 to 10 executable names"),
     t("request.confirm_meeting_trim_only", "confirm_meeting 은 ① (trim) 에만 씁니다", "confirm_meeting is used only with ① (trim)"),
     t("request.optimize_close_only", "일괄 최적화 목록에는 닫을 프로그램(close_app)만 넣습니다", "The Free memory list takes only apps to close (close_app)"),
     t("request.device_id_shape", "device_id 는 32글자 소문자 16진입니다", "device_id must be 32 lowercase hex characters"),

@@ -23,7 +23,9 @@ impl Engine {
                 RunState::Reverted => return self.revert_outcome(conn, &run, true, false),
                 // 일괄 최적화 ① — 되돌릴 것이 없다(F-18.3: 페이지는 쓰일 때 저절로 돌아온다). 요청은 거부(R2c-T2)
                 RunState::Completed => {
-                    return Err(ModeError::InvalidState("modes.err.trim_nothing_to_undo"));
+                    // 닫기 실행인데 끝난 상태 = 다음 기준 상태 실행이 넘겨받은 것(F-18.14)
+                    let trim = store::optimize::is_trim_run(conn, run_id)?;
+                    return Err(ModeError::InvalidState(if trim { "modes.err.trim_nothing_to_undo" } else { "modes.err.replaced_run" }));
                 }
                 RunState::Reverting if gate.busy_run == Some(run_id) => {
                     return self.revert_outcome(conn, &run, false, true);

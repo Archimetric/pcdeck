@@ -5,6 +5,9 @@
 //! | ① `trim` | 앱을 닫지 않고 백그라운드 프로그램의 작업 집합을 내보낸다 | `engine/optimize_trim*.rs` | 없음 — 실행은 `completed` 로 끝난다 |
 //! | ② `close` | 사용자가 미리 고른 무거운 앱에 정상 종료 요청 | `engine/optimize_close.rs` → 작업 모드 `apply` 재사용 | 작업 모드 `revert` 그대로 |
 //!
+//! 기준 상태로 되돌리기(F-18.11~F-18.14, R-048)는 이 둘을 이어 쓴다 — 기준에 없는 프로그램을 골라 ② 의 길로 닫고 ① 을 한다.
+//! 값 = [`baseline`], 엔진 = `engine/optimize_baseline.rs`.
+//!
 //! 이 파일·하위 파일은 OS 를 바꾸지 않는다: [`text`] = 03 원문 문구 상수(화면이 이 상수를 쓴다), [`target`] = ① 의 대상
 //! 고르기(읽기만), [`handler`] = IF-09 `optimize.*` 명령 처리. 결과 값의 모양은 이 파일에 있다.
 //!
@@ -18,6 +21,7 @@
 //! - **회의·녹화 중**(F-18.10): 경고 상태는 미리보기·적용마다 새로 판정한다(래치 없음). [수업]·[녹화] 가 `active` 인
 //!   동안 ① 은 비활성이고 그 모드를 되돌리면 다음 미리보기에서 바로 다시 쓸 수 있다.
 
+pub mod baseline;
 pub mod handler;
 pub mod target;
 pub mod text;
@@ -25,6 +29,9 @@ pub mod text;
 use super::engine::{ApplyOutcome, Candidate, RunView};
 use super::plan::Plan;
 use super::types::PresetItem;
+pub use baseline::{
+    Baseline, BaselineApplied, BaselineLine, BaselinePreview, BaselineSkipped, BaselineSummary, TrimPart, TrimSkip,
+};
 pub use target::{Excluded, TrimPlan, TrimRefusal, TrimTarget};
 
 /// 단계 (IF-06 `step`).

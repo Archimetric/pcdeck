@@ -488,6 +488,10 @@ pub const STORAGE_SYSTEM_SIZES_KEY: &str = "storage_system_sizes";
 /// 값 = 빈 값 또는 `x.y.z`(업데이트 버전 모양).
 pub const UPDATE_HIGHEST_KEY: &str = "update_highest_verified";
 
+/// 일괄 최적화의 기준 상태(F-18.11, R-048 — 03 §4.6 행) — **내부 키**. 카드의 [지금을 기준으로 저장] 만 쓴다
+/// (`modes::engine` 의 `optimize_baseline_save`). 값 = 빈 값(없음) 또는 `modes::optimize::Baseline` 의 JSON.
+pub const OPTIMIZE_BASELINE_KEY: &str = "optimize_baseline_json";
+
 /// 내부 키 정의([`def`] 는 찾지만 [`DEFS`] 목록에는 없다 — 시작 때 "모르는 키" 로 보고되지 않게).
 pub const INTERNAL_DEFS: &[SettingDef] = &[
     SettingDef {
@@ -510,6 +514,13 @@ pub const INTERNAL_DEFS: &[SettingDef] = &[
         consumer: CONSUMER_UPDATE,
         user_settable: false,
         validate: highest_version,
+    },
+    SettingDef {
+        key: OPTIMIZE_BASELINE_KEY,
+        default: "",
+        consumer: CONSUMER_MODE_ENGINE,
+        user_settable: false,
+        validate: optimize_baseline,
     },
 ];
 
@@ -538,6 +549,11 @@ fn system_sizes(v: &str) -> ValidateResult {
 /// 빈 값 또는 업데이트 버전 모양(`update::Version`).
 fn highest_version(v: &str) -> ValidateResult {
     if v.is_empty() || crate::update::Version::parse(v).is_some() { Ok(()) } else { Err("settings.err.update_version") }
+}
+
+/// 빈 값(기준 없음) 또는 기준 상태 JSON(엄격한 해석 — 일부만 맞는 값은 없다).
+fn optimize_baseline(v: &str) -> ValidateResult {
+    if v.is_empty() || crate::modes::optimize::Baseline::parse(v).is_ok() { Ok(()) } else { Err("settings.err.optimize_baseline") }
 }
 
 fn only_zero(v: &str) -> ValidateResult {

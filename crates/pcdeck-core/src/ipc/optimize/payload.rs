@@ -4,8 +4,8 @@ use super::super::modes::{apply_value, run_value};
 use crate::i18n::table::{native_optimize as n, resp_optimize as r};
 use crate::json::{Object, Value};
 use crate::modes::optimize::{
-    ClosePreview, HeavyList, MemoryNow, OptimizeApplied, OptimizePreview, OptimizeRun, ProtectedList, Step, TrimPreview,
-    text,
+    BaselineApplied, BaselinePreview, BaselineSummary, ClosePreview, HeavyList, MemoryNow, OptimizeApplied, OptimizePreview, OptimizeRun, ProtectedList, Step, TrimPart,
+    TrimPreview, TrimSkip, text,
 };
 use crate::modes::types::{PresetItem, reason_ko};
 use crate::protect::table;
@@ -24,6 +24,70 @@ pub enum OptimizePayload {
     /// **이 응답을 만든 시점**의 값이다 — 그 사이 메모리를 바꿔 끼우지 않는 한 같은 값이고, 바뀌었다면 옛 실행의
     /// "사용 중 메모리" 는 지금 용량으로 계산된다. 읽지 못하면 `None`(화면은 "—").
     Runs { runs: Vec<OptimizeRun>, total_phys_bytes: Option<i64> },
+    /// 저장한 기준(없으면 `None`) — R-048
+    BaselineInfo(Option<BaselineSummary>),
+    BaselineSaved(BaselineSummary),
+    BaselinePreview(Box<BaselinePreview>),
+    BaselineApplied(Box<BaselineApplied>),
+}
+
+fn baseline_value(b: &BaselineSummary) -> Value {
+    Value::object([
+        ("saved_at_ms", Value::from(b.saved_at_ms)),
+        ("commit_bytes", Value::from(b.commit_bytes)),
+        ("in_use_bytes", Value::from(b.in_use_bytes)),
+        ("name_count", Value::from(b.name_count)),
+    ])
+}
+
+fn baseline_preview_value(p: &BaselinePreview) -> Value {
+    let items = p
+        .lines
+        .iter()
+        .map(|l| {
+            Value::object([("exe_name", Value::from(l.exe_name.as_str())), ("commit_bytes", Value::from(l.commit_bytes))])
+        })
+        .collect();
+    Value::object([
+        ("baseline", baseline_value(&p.baseline)),
+        ("items", Value::Array(items)),
+        ("hidden_count", Value::from(p.hidden)),
+        (
+            "skipped",
+            Value::object([
+                ("protected", Value::from(p.skipped.protected)),
+                ("no_window", Value::from(p.skipped.no_window)),
+                ("permission", Value::from(p.skipped.permission)),
+            ]),
+        ),
+        ("replaces_run", Value::from(p.replaces_run)),
+        ("row_warning", Value::from(n::ROW_WARNING.now())),
+        ("row_warning_ko", Value::from(text::ROW_WARNING)),
+        ("preview_token", Value::from(p.token.clone())),
+        ("memory", memory_value(&p.memory)),
+    ])
+}
+
+fn baseline_applied_value(a: &BaselineApplied) -> Value {
+    let trim = match &a.trim {
+        TrimPart::Ran { outcome, recheck_due_at_ms } => {
+            Value::object([("result", apply_value(outcome)), ("recheck_due_at_ms", Value::from(*recheck_due_at_ms))])
+        }
+        TrimPart::Skipped(s) => Value::object([
+            ("skipped", Value::from(s.code())),
+            ("mode", Value::from(if let TrimSkip::ModeActive(name) = s { Some(name.clone()) } else { None })),
+            ("error", Value::from(if let TrimSkip::Failed(code) = s { Some(*code) } else { None })),
+        ]),
+    };
+    let (commit_after, avail_after) = a.after();
+    Value::object([
+        ("baseline", baseline_value(&a.baseline)),
+        ("close", apply_value(&a.close)),
+        ("trim", trim),
+        ("commit_after_bytes", Value::from(commit_after)),
+        ("avail_phys_after_bytes", Value::from(avail_after)),
+        ("total_phys_bytes", Value::from(a.total_phys_bytes)),
+    ])
 }
 
 fn memory_value(m: &MemoryNow) -> Value {
@@ -220,6 +284,12 @@ impl OptimizePayload {
             OptimizePayload::Applied(a) => applied_value(a),
             OptimizePayload::HeavyList(h) => heavy_list_value(h),
             OptimizePayload::HeavySaved { preset_id } => Value::object([("preset_id", Value::from(*preset_id))]),
+            OptimizePayload::BaselineInfo(b) => {
+                Value::object([("baseline", b.as_ref().map_or(Value::Null, baseline_value))])
+            }
+            OptimizePayload::BaselineSaved(b) => Value::object([("baseline", baseline_value(b))]),
+            OptimizePayload::BaselinePreview(p) => baseline_preview_value(p),
+            OptimizePayload::BaselineApplied(a) => baseline_applied_value(a),
             OptimizePayload::ProtectedList(p) => protected_list_value(p),
             OptimizePayload::Runs { runs, total_phys_bytes } => Value::object([
                 ("runs", Value::Array(runs.iter().map(run_row).collect())),

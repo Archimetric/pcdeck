@@ -37,7 +37,7 @@ mod capture_view;
 mod claude_job;
 mod docs_plain;
 mod docs_view;
-mod history_job;
+pub(crate) mod history_job;
 mod host;
 mod job_util;
 mod jobs;

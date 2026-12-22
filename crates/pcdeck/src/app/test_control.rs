@@ -196,7 +196,8 @@ fn mode_command(rest: &str) {
 /// - `optimize req <IF-09 요청 JSON 한 줄>` — 미리보기·목록·저장·보호 목록·기록만 보낸다(대시보드가 쓰는 것과 같은 처리기).
 ///   **실행 명령은 받지 않는다** — 실행은 카드 버튼(`click preview ① 실행`)으로만(F-18.9, 사람이 누르는 길과 같게).
 ///   응답은 `optimize-reply id=… cmd=… json=…`
-/// - `optimize dump` — 일괄 최적화 카드 상태
+///   기준 상태(R-048)는 `optimize.baseline_info`·`optimize.baseline_preview` 만 받는다(저장·실행은 카드 버튼으로만).
+/// - `optimize dump` — 일괄 최적화 카드 상태 + 카드의 버튼·누를 수 있는 앱 줄의 화면 좌표(`optimize-targets …`)
 fn optimize_command(rest: &str) {
     use pcdeck_core::ipc::optimize::{OptimizeCommand, OptimizeRequest};
     let (sub, arg) = rest.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((rest, ""));
@@ -211,6 +212,8 @@ fn optimize_command(rest: &str) {
                         | OptimizeCommand::HeavySave { .. }
                         | OptimizeCommand::ProtectedList
                         | OptimizeCommand::Runs { .. }
+                        | OptimizeCommand::BaselineInfo
+                        | OptimizeCommand::BaselinePreview
                 );
                 let (id, name) = (req.id, req.command.name());
                 if !allowed {
@@ -236,6 +239,14 @@ fn optimize_command(rest: &str) {
         "dump" => {
             let line = with(|a| a.modes.optimize.as_ref().map(|c| c.describe())).flatten();
             log(&format!("dump optimize ctx={line:?}"));
+            let targets = with(|a| {
+                a.modes.preview.as_ref().map(|c| {
+                    let r = crate::win::window_rect(c.hwnd);
+                    crate::modes_ui::card::describe_targets(&c.layout, &c.card, (r.left, r.top))
+                })
+            })
+            .flatten();
+            log(&format!("optimize-targets {}", targets.unwrap_or_default()));
         }
         _ => log("command-error optimize open|req|dump"),
     }
@@ -432,7 +443,11 @@ fn click_command(rest: &str) {
         "alert" => a.bubble.as_ref().and_then(|b| notify::model::button_center(&b.layout, &b.content, &label).map(|pt| (b.hwnd, pt))),
         "preview" | "bubble" => {
             let kind = if target == "preview" { CardKind::Preview } else { CardKind::Bubble };
-            a.modes.card_mut(kind).as_ref().and_then(|c| card::button_center(&c.layout, &c.card, &label).map(|pt| (c.hwnd, pt)))
+            a.modes.card_mut(kind).as_ref().and_then(|c| {
+                card::button_center(&c.layout, &c.card, &label)
+                    .or_else(|| card::line_center(&c.layout, &c.card, &label)) // 누를 수 있는 앱 줄(R-048)
+                    .map(|pt| (c.hwnd, pt))
+            })
         }
         "claude" => crate::claude_ui::button_target(a, &label), // R4-T4a Claude 카드
         // R7-S1 덱 음악·Claude 타일: `click deck prev|toggle|next|youtube|claude` (글자가 타이머 [일시정지] 와 겹치지 않게 이름으로)

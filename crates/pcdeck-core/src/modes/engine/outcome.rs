@@ -33,6 +33,14 @@ pub enum ModeError {
     NothingToTrim,
     /// 일괄 최적화 ②: 고른 프로그램이 없다(F-18.8)
     HeavyListEmpty,
+    /// 기준 상태로: 저장된 기준이 없다(깨진 값 포함)
+    NoBaseline,
+    /// 기준 저장: 이미 기준이 있는데 바꾸겠다는 확인(`replace`)이 없다
+    BaselineExists,
+    /// 기준 상태로: 미리보기가 닫을 수 있다고 보여 준 이름이 아니다(또는 고른 것이 없다)
+    NotOffered,
+    /// 기준 상태로: 고른 프로그램 중 지금 닫을 것이 없다(그 사이 끝났거나 보호됨)
+    NothingToClose,
     Os(ActFail),
     Db(String),
 }
@@ -55,6 +63,10 @@ impl ModeError {
             ModeError::TrimBlocked(_) => "TRIM_BLOCKED",
             ModeError::NothingToTrim => "NOTHING_TO_TRIM",
             ModeError::HeavyListEmpty => "PRESET_EMPTY",
+            ModeError::NoBaseline => "NO_BASELINE",
+            ModeError::BaselineExists => "BASELINE_EXISTS",
+            ModeError::NotOffered => "NOT_OFFERED",
+            ModeError::NothingToClose => "NOTHING_TO_CLOSE",
             ModeError::Os(_) => "OS_ERROR",
             ModeError::Db(_) => "DB_ERROR",
         }
@@ -81,6 +93,10 @@ impl ModeError {
             ),
             ModeError::NothingToTrim => CoreError::invalid_text("modes.err.nothing_to_trim"),
             ModeError::HeavyListEmpty => CoreError::invalid_text(crate::i18n::table::native_optimize::EMPTY_LIST.key),
+            ModeError::NoBaseline => CoreError::invalid_text("modes.err.no_baseline"),
+            ModeError::BaselineExists => CoreError::invalid_text("modes.err.baseline_exists"),
+            ModeError::NotOffered => CoreError::invalid_text("modes.err.not_offered"),
+            ModeError::NothingToClose => CoreError::invalid_text("modes.err.nothing_to_close"),
             ModeError::Interrupted | ModeError::Os(_) | ModeError::Db(_) => CoreError::new(ErrorCode::Internal),
         }
     }

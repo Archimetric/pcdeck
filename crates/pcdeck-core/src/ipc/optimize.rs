@@ -9,6 +9,10 @@
 //! | `optimize.heavy_save` | `items`(닫기 항목 배열) | `{preset_id}` |
 //! | `optimize.protected_list` | 없음 | 내장 표(이름·행동·시스템) + 사용자 추가 + 안내 문구 |
 //! | `optimize.runs` | `limit`(1~200, 기본 20) | `{runs, total_phys_bytes}` — ①·② 실행 기록(① 의 5분 뒤 값 포함) + **응답 시점** 전체 물리 메모리 — 03 표에 없는 조회(문서 행 추가 대기) |
+//! | `optimize.baseline_info` | 없음 | `{baseline}` — 저장한 기준의 시각·커밋·사용 중 메모리·프로그램 수(없으면 null) (R-048) |
+//! | `optimize.baseline_save` | `replace`(기본 false) | 저장한 기준. 이미 있는데 `replace` 가 없으면 거부 |
+//! | `optimize.baseline_preview` | 없음 | 기준에 없는 닫을 수 있는 프로그램(커밋 순)·보이지 않는 수·건드리지 않는 수·토큰 + 메모리 |
+//! | `optimize.baseline_apply` | `preview_token`, `names`(1개 이상) | `{close, trim, baseline, 전후 값}` |
 //!
 //! **이 명령은 화면에서만 들어온다**(F-18.9). 요청자는 언제나 화면의 사용자이고 `trigger` 인자가 없다 — 자동·알림·원격
 //! 경로로 실행을 만들 수 없다. 원격 메시지 처리기(R5)에는 대응 경로가 없다.
@@ -26,7 +30,9 @@ use super::request::{RequestError, envelope};
 use crate::error::{CoreError, ErrorCode};
 use crate::json::{Object, Value};
 use crate::modes::optimize::Step;
+use crate::modes::optimize::baseline::BASELINE_LINES_MAX;
 use crate::modes::store::ItemInput;
+use crate::modes::validate::is_exe_name;
 
 pub const RUNS_DEFAULT: u32 = 20;
 pub const RUNS_MAX: u32 = 200;
@@ -41,16 +47,24 @@ pub enum OptimizeCommand {
     HeavySave { items: Vec<ItemInput> },
     ProtectedList,
     Runs { limit: u32 },
+    BaselineInfo,
+    BaselineSave { replace: bool },
+    BaselinePreview,
+    BaselineApply { preview_token: Option<String>, names: Vec<String> },
 }
 
 impl OptimizeCommand {
-    pub const NAMES: [&'static str; 6] = [
+    pub const NAMES: [&'static str; 10] = [
         "optimize.preview",
         "optimize.apply",
         "optimize.heavy_list",
         "optimize.heavy_save",
         "optimize.protected_list",
         "optimize.runs",
+        "optimize.baseline_info",
+        "optimize.baseline_save",
+        "optimize.baseline_preview",
+        "optimize.baseline_apply",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -61,6 +75,10 @@ impl OptimizeCommand {
             OptimizeCommand::HeavySave { .. } => "optimize.heavy_save",
             OptimizeCommand::ProtectedList => "optimize.protected_list",
             OptimizeCommand::Runs { .. } => "optimize.runs",
+            OptimizeCommand::BaselineInfo => "optimize.baseline_info",
+            OptimizeCommand::BaselineSave { .. } => "optimize.baseline_save",
+            OptimizeCommand::BaselinePreview => "optimize.baseline_preview",
+            OptimizeCommand::BaselineApply { .. } => "optimize.baseline_apply",
         }
     }
 }
@@ -124,8 +142,30 @@ fn parse(cmd: &str, args: &Object) -> Result<OptimizeCommand, CoreError> {
             }
             Ok(OptimizeCommand::Runs { limit: n })
         }
+        "optimize.baseline_info" | "optimize.baseline_preview" => {
+            only_keys(args, &[])?;
+            Ok(if cmd == "optimize.baseline_info" { OptimizeCommand::BaselineInfo } else { OptimizeCommand::BaselinePreview })
+        }
+        "optimize.baseline_save" => {
+            only_keys(args, &["replace"])?;
+            Ok(OptimizeCommand::BaselineSave { replace: opt_bool(args, "replace", false)? })
+        }
+        "optimize.baseline_apply" => {
+            only_keys(args, &["preview_token", "names"])?;
+            Ok(OptimizeCommand::BaselineApply { preview_token: opt_str(args, "preview_token")?, names: baseline_names(args)? })
+        }
         _ => Err(CoreError::text(ErrorCode::UnsupportedType, "request.unsupported_cmd")),
     }
+}
+
+/// 닫을 이름 — 실행 파일 이름 모양 1개 이상, 카드 한 장의 줄 수까지.
+fn baseline_names(args: &Object) -> Result<Vec<String>, CoreError> {
+    let bad = || CoreError::invalid_text("request.baseline_names");
+    let list = args.get("names").and_then(Value::as_array).ok_or_else(bad)?;
+    if list.is_empty() || list.len() > BASELINE_LINES_MAX {
+        return Err(bad());
+    }
+    list.iter().map(|v| v.as_str().filter(|n| is_exe_name(n)).map(str::to_owned).ok_or_else(bad)).collect()
 }
 
 /// ② 목록 항목 — 작업 모드 항목과 같은 모양이고 `item_type` 은 생략하거나 `close_app` 만.

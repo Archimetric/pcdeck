@@ -256,6 +256,12 @@ pub fn running_card(step: Step) -> Card {
     )
 }
 
+/// 가장 긴 미리보기(회의 경고 + 닫을 앱 넘침 + 직전 오류) — 카드 높이 시험용.
+#[cfg(test)]
+pub(super) fn tallest_preview_for_test() -> Card {
+    tests::tallest()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +312,11 @@ mod tests {
             lines,
             memory: mem(),
         }
+    }
+
+    pub(super) fn tallest() -> Card {
+        let names = [("a.exe", true), ("b.exe", true), ("c.exe", false), ("d.exe", true), ("e.exe", true)];
+        preview_card(&Some(Ok(trim(3, true, false))), &Some(Ok(close(&names))), false, Some("x"))
     }
 
     fn label_state(c: &Card) -> Vec<(String, bool)> {

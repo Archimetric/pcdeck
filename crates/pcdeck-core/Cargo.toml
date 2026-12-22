@@ -162,6 +162,10 @@ rusqlite = { workspace = true }
 # (=0.62.2)의 기능 표시만, 앱 크레이트가 이미 켠 기능이라 Cargo.lock·빌드 변화 없음):
 #   Win32_System_Time                 GetDynamicTimeZoneInformation(읽기만) — icu.dll 에 ucal_getHostTimeZone 이 없을 때 지금 시간대 키 이름을
 #                                     얻는다(learn.microsoft.com nf-timezoneapi-getdynamictimezoneinformation 대조 2026-12-11)
+#
+# R-048 기준 상태 미리보기가 더한 feature (modes/win/close.rs 한 곳, 외부 크레이트 추가 없음 — 같은 windows 크레이트의 기능 표시만. Cargo.lock
+# 변화 없음):
+#   Win32_Graphics_Dwm                DwmGetWindowAttribute(DWMWA_CLOAKED) — 스타일만 "보임" 이고 화면에는 없는 창 가려내기(읽기만)
 windows = { workspace = true, features = [
   "ApplicationModel",
   "Foundation",
@@ -170,6 +174,7 @@ windows = { workspace = true, features = [
   "Media_Control",
   "Win32_Foundation",
   "Win32_Globalization",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi",
   "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",

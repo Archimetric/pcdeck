@@ -15,6 +15,25 @@ use super::super::types::*;
 use super::{Engine, Gate, ModeError, Requester, TokenScope, ack_user_list};
 use crate::json::Value;
 
+/// ① 실행을 허락하는 것.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrimAuth<'a> {
+    /// ① 미리보기 카드 — 토큰 + (경고였으면) 한 번 더 확인함
+    Token { token: Option<&'a str>, confirm_meeting: bool },
+    /// 기준 상태 실행이 닫기에 이어서 함(R-048) — 사용자는 그 카드의 토큰으로 이미 확인했다. 회의·녹화 확인은 받지 않았으므로
+    /// 경고면 실행하지 않는다
+    AfterBaseline,
+}
+
+impl TrimAuth<'_> {
+    fn check(self, gate: &Gate, now: i64) -> Result<(), ModeError> {
+        match self {
+            TrimAuth::Token { token, .. } => Engine::find_token(gate, TokenScope::Trim, token, now).map(|_| ()),
+            TrimAuth::AfterBaseline => Ok(()),
+        }
+    }
+}
+
 impl Engine {
     /// [수업]·[녹화] 가 active 면 ① 비활성(F-18.10).
     fn trim_block(conn: &rusqlite::Connection) -> Result<Option<TrimBlock>, ModeError> {
@@ -64,6 +83,11 @@ impl Engine {
         token: Option<&str>,
         confirm_meeting: bool,
     ) -> Result<OptimizeApplied, ModeError> {
+        self.trim_run(req, TrimAuth::Token { token, confirm_meeting })
+    }
+
+    /// ① 실행 본체 — 부르는 곳은 [`Engine::optimize_apply_trim`] 과 기준 상태 실행 둘뿐이다.
+    pub(super) fn trim_run(&self, req: &Requester, auth: TrimAuth<'_>) -> Result<OptimizeApplied, ModeError> {
         Self::optimize_manual_only(req)?;
         // 1. 짧은 잠금
         let (preset, jinput) = {
@@ -76,7 +100,7 @@ impl Engine {
             if let Some(TrimBlock::ModeActive(name)) = Self::trim_block(conn)? {
                 return Err(ModeError::TrimBlocked(name));
             }
-            Self::find_token(&gate, TokenScope::Trim, token, crate::now_ms())?;
+            auth.check(&gate, crate::now_ms())?;
             let preset = store::optimize::ensure_and_get(conn, crate::now_ms())?;
             let jinput = self.judge_input_in(conn)?;
             gate.planning = Some(preset.id);
@@ -87,7 +111,7 @@ impl Engine {
         // 2. 잠금 밖: 계획(첫 번째 판정) + 경고(새로 판정)
         let mut session = self.judge.session();
         let (plan, warning) = self.trim_plan_now(session.as_mut(), &jinput)?;
-        if warning && !confirm_meeting {
+        if warning && !matches!(auth, TrimAuth::Token { confirm_meeting: true, .. }) {
             return Err(ModeError::MeetingConfirmRequired);
         }
         if plan.is_empty() {
@@ -107,7 +131,7 @@ impl Engine {
                 return Err(ModeError::TrimBlocked(name));
             }
             let now = crate::now_ms();
-            Self::find_token(&gate, TokenScope::Trim, token, now)?;
+            auth.check(&gate, now)?;
             let tx = conn.transaction()?;
             let run_id = store::insert_run(
                 &tx,
@@ -124,7 +148,9 @@ impl Engine {
             )?;
             let recorded = record_actions(&tx, run_id, &plan)?;
             tx.commit()?;
-            gate.tokens.retain(|t| Some(t.token.as_str()) != token);
+            if let TrimAuth::Token { token, .. } = auth {
+                Self::take_token(&mut gate, token);
+            }
             let _ = ack_user_list(conn, jinput.user_list_json.as_deref());
             gate.busy_run = Some(run_id);
             self.end_planning(&mut gate);

@@ -12,6 +12,8 @@
 //! | `optimize.rs` | 일괄 최적화 흐름(R2c-T3a): [일괄 최적화] → 미리보기 카드 → ①·② 실행(느린 줄) → 결과 + 5분 뒤 값 |
 //! | `optimize_state.rs` | 일괄 최적화 카드 상태(단계·받은 미리보기) |
 //! | `optimize_result.rs` | 일괄 최적화 실행 응답 → 결과 카드 + 5분 뒤 값(실행 명령은 만들지 않음) |
+//! | `optimize_baseline.rs` | 기준 상태로 되돌리기 흐름(R-048): 기준 저장·미리보기·체크·실행·결과 — 일괄 최적화 카드의 갈래 |
+//! | `optimize_baseline_model.rs` | 기준 상태 카드의 글·버튼·누를 수 있는 앱 줄(순수 — 단위 시험) |
 //! | `optimize_model.rs` | 일괄 최적화 미리보기 카드의 글·버튼(순수 — 단위 시험) |
 //! | `optimize_result_model.rs` | 일괄 최적화 결과 카드의 글(순수 — 단위 시험) |
 //!
@@ -29,6 +31,8 @@ pub mod card;
 pub mod flow;
 pub mod model;
 pub mod optimize;
+pub mod optimize_baseline;
+pub mod optimize_baseline_model;
 pub mod optimize_model;
 pub mod optimize_result;
 pub mod optimize_result_model;

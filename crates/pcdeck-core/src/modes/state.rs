@@ -4,6 +4,7 @@
 //! [*] → applying ─Finish──────────→ active ─StartRevert─→ reverting ─RevertAllOk──→ reverted
 //!          │ └FinishNoRevert→ completed      ↑RecoveryKeep    │  ↑ResumeRevert        ↑MarkResolved
 //!          │                                  (active→active)  └RevertSomeFailed→ revert_failed
+//!          │            (active ─Replace→ completed: 다음 기준 상태 실행이 자리를 넘겨받음, R-048)
 //!          ├RecoveryKeep → active                                   └StartRevert(다시 시도)→ reverting
 //!          └RecoveryRevert → reverting
 //! ```
@@ -32,6 +33,9 @@ pub enum Transition {
     RevertAllOk,
     /// 일부 복원 실패
     RevertSomeFailed,
+    /// 적용 중(`active`)인 일괄 최적화 닫기 실행을, 새 기준 상태 실행이 기록되는 순간 끝낸다(F-18.14) — 닫은 앱은 다시 열지
+    /// 않고, [되돌리기] 는 새 실행 것이 된다
+    Replace,
     /// revert_failed 목록을 보고 직접 처리한 뒤 [완료로 표시]
     MarkResolved,
 }
@@ -48,6 +52,7 @@ pub fn next(from: RunState, t: Transition) -> Option<RunState> {
         (Active, StartRevert) => Some(Reverting),
         (Active, RecoveryRevert) => Some(Reverting),
         (Active, RecoveryKeep) => Some(Active),
+        (Active, Replace) => Some(Completed),
         (Reverting, ResumeRevert) => Some(Reverting),
         (Reverting, RevertAllOk) => Some(Reverted),
         (Reverting, RevertSomeFailed) => Some(RevertFailed),
@@ -66,13 +71,14 @@ pub fn is_terminal(s: RunState) -> bool {
 mod tests {
     use super::*;
 
-    const ALL_T: [Transition; 9] = [
+    const ALL_T: [Transition; 10] = [
         Transition::Finish,
         Transition::FinishNoRevert,
         Transition::StartRevert,
         Transition::RecoveryRevert,
         Transition::ResumeRevert,
         Transition::RecoveryKeep,
+        Transition::Replace,
         Transition::RevertAllOk,
         Transition::RevertSomeFailed,
         Transition::MarkResolved,
@@ -93,7 +99,9 @@ mod tests {
     #[test]
     fn exact_edge_count_matches_03_diagram() {
         let edges: usize = RunState::ALL.iter().map(|s| ALL_T.iter().filter(|t| next(*s, **t).is_some()).count()).sum();
-        assert_eq!(edges, 12);
+        assert_eq!(edges, 13); // R-048: active → completed(Replace) 한 줄이 늘었다
+        assert_eq!(next(RunState::Applying, Transition::Replace), None, "진행 중·중단된 실행은 넘겨받지 않는다");
+        assert_eq!(next(RunState::Reverting, Transition::Replace), None);
         assert_eq!(next(RunState::Reverted, Transition::StartRevert), None);
         assert_eq!(next(RunState::Completed, Transition::StartRevert), None);
         assert_eq!(next(RunState::Active, Transition::Finish), None);

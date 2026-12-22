@@ -24,6 +24,7 @@ pub const ENTRIES: &[Text] = &[
     t("settings.err.trailing_dot", "폴더 이름은 공백이나 마침표로 끝날 수 없습니다", "A folder name cannot end with a space or a period"),
     t("settings.err.check_state", "내부 점검 상태 값 모양이 아닙니다", "Not a valid internal check state value"),
     t("settings.err.system_sizes", "내부 시스템 폴더 크기 값 모양이 아닙니다", "Not a valid internal system folder size value"),
+    t("settings.err.optimize_baseline", "내부 기준 상태 값 모양이 아닙니다", "Not a valid internal baseline value"),
     t("settings.err.update_version", "내부 업데이트 버전 값 모양이 아닙니다", "Not a valid internal update version value"),
     t("settings.err.only_zero", "이 값은 0 만 허용됩니다", "Only 0 is allowed for this value"),
     t("settings.err.only_hundred", "상주 메모리 상한은 100 MiB 로 고정입니다(F-D2)", "The resident memory limit is fixed at 100 MiB (F-D2)"),

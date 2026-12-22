@@ -403,9 +403,17 @@ pub fn dashboard_allows(command: &ModeCommand) -> bool {
     !matches!(command, ModeCommand::CountdownCancel { .. })
 }
 
-/// 대시보드가 받는 일괄 최적화 명령인가 — 실행(`optimize.apply`)만 빼고 전부. 실행은 막대 패널 전용이다(F-18.9).
+/// 대시보드가 받는 일괄 최적화 명령인가 — 여기 적힌 다섯뿐이다. 실행(`optimize.apply`·`optimize.baseline_apply`)과 기준 상태 명령
+/// (R-048)은 막대 패널 전용이다(F-18.9). 새 명령은 적기 전까지 거부된다.
 pub fn dashboard_allows_optimize(command: &OptimizeCommand) -> bool {
-    !matches!(command, OptimizeCommand::Apply { .. })
+    matches!(
+        command,
+        OptimizeCommand::Preview { .. }
+            | OptimizeCommand::HeavyList
+            | OptimizeCommand::HeavySave { .. }
+            | OptimizeCommand::ProtectedList
+            | OptimizeCommand::Runs { .. }
+    )
 }
 
 /// 앱의 모드 작업 스레드(`links::mode_request`)로 넘기는 동작인가 — 상태를 바꾸고 오래 걸릴 수 있는 것.

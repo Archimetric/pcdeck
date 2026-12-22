@@ -10,7 +10,7 @@
 use super::super::plan;
 use super::super::store;
 use super::super::types::*;
-use super::{Engine, Gate, IssuedToken, ModeError, PREVIEW_TTL_MS, Preview, TokenScope};
+use super::{BaselineOffer, Engine, Gate, IssuedToken, ModeError, PREVIEW_TTL_MS, Preview, TokenScope};
 
 impl Engine {
     /// 미리보기 (F-02.3, IF-06 `preview`). **DB 에 아무것도 쓰지 않는다.**
@@ -35,12 +35,24 @@ impl Engine {
 
     /// 확인 토큰을 만든다(엔진 메모리에만, 최근 32개). `scope` = 무엇을 허락하는가(모드·일괄 최적화 ①).
     pub(super) fn issue_token(&self, scope: TokenScope, preset_id: i64, preset_updated_at_ms: i64) -> String {
+        self.issue_token_with(scope, preset_id, preset_updated_at_ms, None)
+    }
+
+    /// [`Engine::issue_token`] + 기준 상태 미리보기가 보여 준 것(`offer` — `TokenScope::Baseline` 만).
+    pub(super) fn issue_token_with(
+        &self,
+        scope: TokenScope,
+        preset_id: i64,
+        preset_updated_at_ms: i64,
+        offer: Option<BaselineOffer>,
+    ) -> String {
         let now = crate::now_ms();
         let mut gate = self.gate();
         gate.token_seq += 1;
         let prefix = match scope {
             TokenScope::Preset => "mp",
             TokenScope::Trim => "ot",
+            TokenScope::Baseline => "ob",
         };
         let token = format!("{prefix}{preset_id}-{preset_updated_at_ms}-{}-{now}", gate.token_seq);
         gate.tokens.retain(|t| now - t.issued_at_ms <= PREVIEW_TTL_MS);
@@ -50,6 +62,7 @@ impl Engine {
             preset_id,
             preset_updated_at_ms,
             issued_at_ms: now,
+            offer,
         });
         if gate.tokens.len() > 32 {
             gate.tokens.remove(0);

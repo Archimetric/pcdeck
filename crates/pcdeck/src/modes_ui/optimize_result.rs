@@ -9,6 +9,7 @@
 use super::flow::refresh_state;
 use super::optimize::{render, request_previews};
 use super::optimize_model::{self as om, Recheck, ResultView};
+use pcdeck_core::modes::optimize::TrimPart;
 use super::optimize_state::{OptPhase, OptimizeCtx};
 use super::worker::{self, OptimizeResult, RecheckResult};
 use crate::app::{log, with};
@@ -106,7 +107,8 @@ fn show_result(a: &OptimizeApplied, total: Option<i64>, recheck: Recheck) {
 }
 
 /// 5분 뒤 값 (느린 줄 예약의 응답). 결과 카드가 그 실행을 보이는 중이면 줄을 덧붙이고, 아니면 기록만.
-fn on_recheck(run_id: i64, r: RecheckResult) {
+/// 기준 상태 실행(R-048)에 이어진 ① 도 같은 응답을 쓴다.
+pub(super) fn on_recheck(run_id: i64, r: RecheckResult) {
     let update = |rc: &mut Recheck| {
         let minutes = match rc {
             Recheck::Waiting { minutes } => *minutes,
@@ -122,6 +124,10 @@ fn on_recheck(run_id: i64, r: RecheckResult) {
         Some(OptPhase::Result(v)) if v.applied.outcome.run_id == run_id => {
             update(&mut v.recheck);
             Some(om::recheck_line(&v.recheck, v.applied.outcome.avail_after, v.total_phys))
+        }
+        Some(OptPhase::BaselineResult(v)) if matches!(&v.applied.trim, TrimPart::Ran { outcome, .. } if outcome.run_id == run_id) => {
+            update(&mut v.recheck);
+            Some(om::recheck_line(&v.recheck, v.applied.after().1, v.applied.total_phys_bytes))
         }
         _ => None,
     })

@@ -151,6 +151,9 @@ R1-T3·T4·T5 + R2-T3(a·b·c) + R2c + R2b(위젯 타이머·메모) 결과물. 
 - 압박 알림(F-01.5) 말풍선 왼쪽 아래 [일괄 최적화 열기] → 말풍선만 닫고(알림 행은 `open`) 패널 + 미리보기 카드. **실행하지
   않는다**(F-18.9) — `optimize.rs` 의 시험이 소스로 확인(실행 명령을 만드는 곳 1곳 = 카드 버튼 처리, 알림·트리거·트레이·
   시험 제어 파일에는 0, 음성 대조군 포함). 기존 작업 모드 트리거(F-02.14)는 그대로.
+- **기준 상태로 되돌리기**(R-048 — F-18.11~F-18.14): 같은 카드 둘째 버튼 줄 [기준 상태로](저장한 기준이 있을 때) [지금을 기준으로 저장]
+  (있으면 한 번 더 확인). [기준 상태로] → 기준에 없는 앱 줄(■/□ — 줄을 누르면 체크가 바뀜, 최대 10줄) → [체크한 앱 닫기] → 닫기 + ① → 결과
+  카드. 앞선 ②·기준 실행이 적용 중이면 새 실행이 넘겨받는다(카드가 미리 알림). 발표 모드에서는 이름이 가려져 실행을 막는다.
 - 트레이에는 항목을 더하지 않았다: 카드는 막대 아래에 붙어 막대가 숨은 동안(트레이 메뉴가 주로 쓰이는 때) 띄울 수 없고,
   트레이 메뉴는 "막대를 다시 보이는 길·안전 모드" 탈출구 위주라서. 여는 길은 패널 버튼·압박 알림 링크 둘.
 
@@ -158,6 +161,7 @@ R1-T3·T4·T5 + R2-T3(a·b·c) + R2c + R2b(위젯 타이머·메모) 결과물. 
 |---|---|
 | `modes_ui/optimize.rs` | 흐름: 열기(미리보기 둘 — 빠른 줄) → 카드 단계(미리보기·회의 확인·실행 중·결과) → 실행(느린 줄) → 결과·5분 뒤 값 |
 | `modes_ui/optimize_model.rs` | 카드 글·버튼(순수 — 단위 시험: 원문 문구·빈 ② 비활성·경고·추가 확인·`blocked`·GB 서식·DPI 별 버튼 배치) |
+| `modes_ui/optimize_baseline.rs`·`optimize_baseline_model.rs` | 기준 상태로 되돌리기의 흐름 / 카드 글·버튼·누를 수 있는 앱 줄(R-048) |
 | `modes_ui/worker.rs` | `optimize.*` 줄 나누기(실행 = 느린 줄), 5분 뒤 값 예약(느린 줄 `recv_timeout`) |
 | `modes_ui/card.rs` | 긴 줄 줄바꿈(`layout_measured` — 실제 글꼴로 잼, 창 텍스트는 원문 그대로) |
 | `modes_ui/model.rs` | `Busy::Optimizing`, 일괄 최적화 ② 실행 이름("일괄 최적화 ②") |
@@ -251,8 +255,9 @@ $env:PCDECK_HOME = "$env:TEMP\pcdeck-t3-home"   # 운영 폴더·~/.claude 와 �
 | `mode dump` | 화면 쪽 모드 상태 한 줄(`dump modes …`) |
 | `click <panel\|preview\|bubble\|alert> <버튼 글자>` | 그 창의 그 버튼 가운데에 `WM_LBUTTONUP` 을 **게시**한다 — 창 프로시저의 적중 판정·동작이 사람이 누를 때와 같은 길. `alert` = 알림 말풍선(예: `click alert 일괄 최적화 열기`) |
 | `optimize open` | 압박 알림 [일괄 최적화 열기] 와 같은 동작(패널 + 미리보기 카드, 실행 없음) |
-| `optimize req <IF-09 요청 JSON 한 줄>` | `optimize.preview`·`heavy_list`·`heavy_save`·`protected_list`·`runs` 만. **실행 명령은 거부**(실행은 `click preview ① 실행` 처럼 카드 버튼으로만). 응답은 `optimize-reply id=… cmd=… json=…` |
-| `optimize dump` | 일괄 최적화 카드 상태 한 줄 (`mode dump` 에도 `dump optimize …`) |
+| `optimize req <IF-09 요청 JSON 한 줄>` | `optimize.preview`·`heavy_list`·`heavy_save`·`protected_list`·`runs`·`baseline_info`·`baseline_preview` 만. **실행·기준 저장 명령은 거부**(실행은 `click preview ① 실행` 처럼 카드 버튼으로만). 응답은 `optimize-reply id=… cmd=… json=…` |
+| `optimize dump` | 일괄 최적화 카드 상태 한 줄 (`mode dump` 에도 `dump optimize …`) + `optimize-targets [글자]@왼,위,오른,아래 …` = 카드의 버튼·누를 수 있는 앱 줄의 화면 좌표(물리 px, 꺼진 버튼은 `(off)`) |
+| `click preview <앱 줄 글자 일부>` | 기준 상태 미리보기의 앱 줄을 누른다(그 글자가 든 첫 줄 — 예: `click preview notepad.exe`, R-048) |
 | `bubble optimize` | 알림 말풍선의 [일괄 최적화 열기] 와 같은 동작(`WM_APP_BUBBLE` 처리 경로) |
 | `widget req <IF-09 요청 JSON 한 줄>` | R2b — `widgets.timer.get/start/pause/resume/cancel`·`widgets.notes.list/save`. 패널 버튼과 같은 입구(`widgets_ui::run`). 응답: 타이머 `widget-reply id=… cmd=… json=…`, 메모는 `widget-reply … ok notes=N` / `saved id=… chars=…`(본문 없음, 명령 줄도 원문 대신 가림) |
 | `widget check` | 분 경계 깨우기와 같은 동작(만료 확인·다시 그리기·다시 걸기) |

@@ -494,9 +494,20 @@ fn optimize_apply_is_refused_before_the_engine_is_touched() {
         assert!(!matches!(route(&opt_req(7, "optimize.apply", args), &mut host), Routed::Mode(_) | Routed::App { .. }));
     }
     assert_eq!(host.asked, 0, "거부는 엔진을 붙잡지 않는다");
-    // 허용 목록: 6개 명령 중 apply 만 빠진다
+    // R-048: 기준 상태 네 명령도 막대 카드 전용 — 읽기·저장·미리보기·실행 모두 거부
+    for (cmd, args) in [
+        ("optimize.baseline_info", "{}"),
+        ("optimize.baseline_save", r#"{"replace":true}"#),
+        ("optimize.baseline_preview", "{}"),
+        ("optimize.baseline_apply", r#"{"preview_token":"ob1","names":["a.exe"]}"#),
+    ] {
+        assert!(OptimizeCommand::NAMES.contains(&cmd));
+        assert_eq!(error_of(&ask(&mut host, 8, cmd, args)).0, "LOCAL_REFUSED", "{cmd}");
+    }
+    assert_eq!(host.asked, 0);
+    // 허용 목록: 10개 명령 중 apply 와 기준 상태 넷이 빠진다
     let allowed = ["optimize.preview", "optimize.heavy_list", "optimize.heavy_save", "optimize.protected_list", "optimize.runs"];
-    assert_eq!(OptimizeCommand::NAMES.len(), allowed.len() + 1);
+    assert_eq!(OptimizeCommand::NAMES.len(), allowed.len() + 1 + 4);
     assert!(allowed.iter().all(|a| OptimizeCommand::NAMES.contains(a)));
     let apply = OptimizeCommand::Apply { step: pcdeck_core::modes::optimize::Step::Close, preview_token: None, confirm_meeting: false };
     assert!(!dashboard_allows_optimize(&apply));

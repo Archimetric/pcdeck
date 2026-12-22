@@ -7,6 +7,9 @@
 //! 카드 너비에 들어가지 않는 줄(일괄 최적화의 F-18.4 문구 등)은 잘라 "…" 로 끝내지 않고 **줄바꿈**한다 — 띄울 때
 //! 실제 글꼴로 높이를 재서(`layout_measured`, `DT_CALCRECT | DT_WORDBREAK`) 그 줄의 칸을 늘린다(R2c-T3a).
 //!
+//! 버튼은 오른쪽 정렬 한 줄이고, [`Card::with_row`] 로 다음 줄을 더하거나 한 줄에 들어가지 않으면 다음 줄로 넘긴다. 본문 줄도
+//! [`Card::clicks`] 에 번호를 주면 버튼처럼 누를 수 있다(기준 상태 미리보기의 앱 줄, R-048).
+//!
 //! 누르면 주 창에 `WM_APP_MODE_UI`(wParam = 종류 << 8 | 버튼 번호)를 게시하고, 주 창이 `modes_ui::flow` 를 부른다.
 //! 창 텍스트 = 접근성 이름 = 그린 글자(발표 모드 가림 포함).
 
@@ -57,17 +60,33 @@ pub struct CardButton {
     pub id: u8,
     pub label: String,
     pub enabled: bool,
+    /// 이 버튼부터 새 줄
+    pub new_row: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub text: CardText,
     pub buttons: Vec<CardButton>,
+    /// 누를 수 있는 본문 줄: (줄 순서, 번호)
+    pub clicks: Vec<(usize, u8)>,
 }
 
 impl Card {
     pub fn new(text: CardText, buttons: &[(u8, &str, bool)]) -> Card {
-        Card { text, buttons: buttons.iter().map(|(id, l, e)| CardButton { id: *id, label: (*l).to_owned(), enabled: *e }).collect() }
+        Card { text, buttons: Vec::new(), clicks: Vec::new() }.with_row(buttons)
+    }
+
+    /// 버튼 한 줄을 더한다.
+    pub fn with_row(mut self, buttons: &[(u8, &str, bool)]) -> Card {
+        let first = !self.buttons.is_empty();
+        self.buttons.extend(buttons.iter().enumerate().map(|(i, (id, l, e))| CardButton {
+            id: *id,
+            label: (*l).to_owned(),
+            enabled: *e,
+            new_row: first && i == 0,
+        }));
+        self
     }
 
     /// 창 텍스트 = 접근성 이름 = 그린 글자.
@@ -116,6 +135,23 @@ pub const TITLE_FONT_DIP: f64 = 12.5;
 fn button_w_dip(label: &str) -> f64 {
     let text: f64 = label.chars().map(|c| if c.is_ascii() { 7.0 } else { 12.0 }).sum();
     (text + 22.0).max(56.0)
+}
+
+/// 버튼을 줄로 나눈다: `new_row` 에서, 그리고 `width`(물리 px)를 넘는 버튼에서 새 줄(한 줄에 적어도 하나).
+fn button_rows(dpi: u32, width: i32, buttons: &[CardButton]) -> Vec<&[CardButton]> {
+    let mut rows = Vec::new();
+    let (mut start, mut used) = (0, 0);
+    for (i, b) in buttons.iter().enumerate() {
+        let bw = px(dpi, button_w_dip(&b.label));
+        if i > start && (b.new_row || used + px(dpi, 6.0) + bw > width) {
+            rows.push(&buttons[start..i]);
+            (start, used) = (i, bw);
+        } else {
+            used += bw + if i > start { px(dpi, 6.0) } else { 0 };
+        }
+    }
+    rows.push(&buttons[start..]);
+    rows
 }
 
 /// `w` = 창 너비(물리 px, 막대 알약과 같은 너비). 줄바꿈 없이 한 줄씩 — 단위 시험용(화면은 [`layout_measured`]).
@@ -174,14 +210,20 @@ pub fn layout_with(dpi: u32, w: i32, card: &Card, wrap: impl Fn(&str, i32) -> Op
     let mut buttons = Vec::new();
     if !card.buttons.is_empty() {
         y += p(8.0);
-        let mut right = w - pad;
-        for b in card.buttons.iter().rev() {
-            let bw = p(button_w_dip(&b.label));
-            buttons.push((b.id, RECT { left: right - bw, top: y, right, bottom: y + p(BTN_H_DIP) }));
-            right -= bw + p(6.0);
+        for (i, row) in button_rows(dpi, w - 2 * pad, &card.buttons).into_iter().enumerate() {
+            if i > 0 {
+                y += p(6.0);
+            }
+            let start = buttons.len();
+            let mut right = w - pad;
+            for b in row.iter().rev() {
+                let bw = p(button_w_dip(&b.label));
+                buttons.push((b.id, RECT { left: right - bw, top: y, right, bottom: y + p(BTN_H_DIP) }));
+                right -= bw + p(6.0);
+            }
+            buttons[start..].reverse();
+            y += p(BTN_H_DIP);
         }
-        buttons.reverse();
-        y += p(BTN_H_DIP);
     }
     CardLayout { w, h: y + p(10.0), title, lines, multi, buttons, radius: p(10.0) }
 }
@@ -227,6 +269,7 @@ pub fn hit(l: &CardLayout, card: &Card, pt: POINT) -> Option<u8> {
         .iter()
         .find(|(id, r)| win::rect_contains(r, pt) && card.buttons.iter().any(|b| b.id == *id && b.enabled))
         .map(|(id, _)| *id)
+        .or_else(|| card.clicks.iter().find(|(i, _)| l.lines.get(*i).is_some_and(|r| win::rect_contains(r, pt))).map(|(_, id)| *id))
 }
 
 /// 시험 제어: 글자로 버튼 가운데 지점 찾기.
@@ -234,6 +277,24 @@ pub fn button_center(l: &CardLayout, card: &Card, label: &str) -> Option<POINT> 
     let id = card.buttons.iter().find(|b| b.label == label)?.id;
     let r = l.buttons.iter().find(|(i, _)| *i == id)?.1;
     Some(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+}
+
+/// 시험 제어: 누를 수 있는 본문 줄 중 `text` 가 들어 있는 첫 줄의 가운데.
+pub fn line_center(l: &CardLayout, card: &Card, text: &str) -> Option<POINT> {
+    let (i, _) = card.clicks.iter().find(|(i, _)| card.text.lines.get(*i).is_some_and(|(t, _)| t.contains(text)))?;
+    let r = l.lines.get(*i)?;
+    Some(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 })
+}
+
+/// 시험 제어(`optimize dump`): 버튼·누를 수 있는 줄의 화면 좌표 "글자@왼,위,오른,아래". `at` = 카드 창의 왼쪽 위(화면 px).
+pub fn describe_targets(l: &CardLayout, card: &Card, at: (i32, i32)) -> String {
+    let show = |text: &str, on: bool, r: &RECT| {
+        let state = if on { "" } else { "(off)" };
+        format!("[{text}]{state}@{},{},{},{}", at.0 + r.left, at.1 + r.top, at.0 + r.right, at.1 + r.bottom)
+    };
+    let buttons = card.buttons.iter().zip(&l.buttons).map(|(b, (_, r))| show(&b.label, b.enabled, r));
+    let lines = card.clicks.iter().filter_map(|(i, _)| Some(show(&card.text.lines.get(*i)?.0, true, l.lines.get(*i)?)));
+    buttons.chain(lines).collect::<Vec<_>>().join(" ")
 }
 
 pub struct CardFonts {
@@ -537,6 +598,32 @@ mod tests {
             assert!(l.h > plain.h);
             assert_eq!(c.accessible_text(CardKind::Preview).matches(long).count(), 1, "창 텍스트는 줄을 나누지 않는다(원문 그대로)");
         }
+    }
+
+    /// R-048: 둘째 버튼 줄·넘치는 버튼은 아래 줄로, 누를 수 있는 줄은 그 줄에서만 맞는다.
+    #[test]
+    fn button_rows_and_clickable_lines() {
+        for dpi in [96, 120, 144, 192] {
+            let w = px(dpi, 360.0);
+            let mut c = card(4, &[(1, "적용", true), (2, "취소", true)]).with_row(&[(3, "기준 상태로", true), (4, "지금을 기준으로 저장", false)]);
+            c.clicks = vec![(1, 40), (2, 41)];
+            let l = layout(dpi, w, &c);
+            assert_eq!(l.buttons.iter().map(|b| b.0).collect::<Vec<_>>(), [1, 2, 3, 4]);
+            assert!(l.buttons[0].1.top == l.buttons[1].1.top && l.buttons[2].1.top == l.buttons[3].1.top);
+            assert!(l.buttons[1].1.bottom < l.buttons[2].1.top && l.buttons[3].1.bottom <= l.h, "dpi {dpi}");
+            assert!(l.buttons[2].1.left >= 0 && l.buttons[2].1.right <= l.buttons[3].1.left);
+            assert_eq!(hit(&l, &c, line_center(&l, &c, "줄 1").unwrap()), Some(40));
+            assert_eq!(hit(&l, &c, line_center(&l, &c, "줄 2").unwrap()), Some(41));
+            assert_eq!(line_center(&l, &c, "줄 3"), None, "번호 없는 줄");
+            let r = l.lines[3];
+            assert_eq!(hit(&l, &c, POINT { x: r.left + 5, y: (r.top + r.bottom) / 2 }), None);
+            let wide = "아주 긴 버튼 글자 하나";
+            let l = layout(dpi, w, &card(1, &[(1, wide, true), (2, wide, true), (3, wide, true)]));
+            assert!(l.buttons[1].1.bottom < l.buttons[2].1.top, "들어가지 않는 버튼은 다음 줄");
+            assert!(l.buttons.iter().all(|(_, r)| r.left >= 0 && r.right <= w && r.bottom <= l.h));
+        }
+        let c = card(1, &[(1, "적용", false)]);
+        assert!(describe_targets(&layout(96, 360, &c), &c, (100, 50)).starts_with("[적용](off)@"));
     }
 
     #[test]

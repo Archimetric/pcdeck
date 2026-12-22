@@ -262,6 +262,8 @@ pub enum Busy {
     Reverting(String),
     /// 일괄 최적화 ①·② 실행 중 (R2c-T3a) — 그동안 다른 모드 버튼은 누를 수 없다(엔진 바쁨)
     Optimizing(Step),
+    /// 기준 상태로 되돌리는 중 (R-048 — 닫기에 이어 ①)
+    Baseline,
 }
 
 impl Busy {
@@ -270,6 +272,7 @@ impl Busy {
         match self {
             Busy::Applying(n) => ui_text::format("native.modes.bar.applying", &[("t", &mode_title(n))]),
             Busy::Reverting(n) => ui_text::format("native.modes.bar.reverting", &[("t", &mode_title(n))]),
+            Busy::Baseline => ui_text::text("native.modes.bar.baseline").to_owned(),
             Busy::Optimizing(s) => ui_text::format("native.modes.bar.optimizing", &[("step", step_mark(*s))]),
         }
     }
@@ -279,7 +282,7 @@ impl Busy {
         match self {
             Busy::Applying(n) => ui_text::format("native.modes.line.applying", &[("t", &mode_title(n))]),
             Busy::Reverting(n) => ui_text::format("native.modes.bar.reverting", &[("t", &mode_title(n))]),
-            Busy::Optimizing(_) => ui_text::format("native.modes.line.optimizing", &[("bar", &self.bar_text())]),
+            Busy::Optimizing(_) | Busy::Baseline => ui_text::format("native.modes.line.optimizing", &[("bar", &self.bar_text())]),
         }
     }
 }

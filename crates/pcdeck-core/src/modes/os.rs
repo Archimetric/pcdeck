@@ -199,6 +199,12 @@ pub trait ModeOs: Send + Sync {
         Err(ActFail::new(reason::NOT_SUPPORTED))
     }
 
+    /// 화면에 실제로 보이는 최상위 창(소유자 없음 — 닫기 요청을 받을 창)을 가진 프로세스 번호들(R-048, F-18.12). 읽기만 한다.
+    /// 기본 구현은 `not_supported` — 기준 상태 미리보기는 읽지 못하면 어떤 프로그램도 닫을 수 있다고 보이지 않는다.
+    fn windowed_pids(&self) -> Result<Vec<u32>, ActFail> {
+        Err(ActFail::new(reason::NOT_SUPPORTED))
+    }
+
     /// 동작 함수: 작업 집합 줄이기 증서가 묶인 대상의 작업 집합을 가능한 만큼 내보낸다(F-18.3 — 닫지 않음, 대기 목록을
     /// 비우지 않음, 관리자 권한을 요청하지 않음). 대상은 `target.instance_for(ProtectAction::TrimWorkingSet)` 로만
     /// 꺼낸다. 실패: `access_denied`·`target_gone`·`os_error`·`PROTECTED_TARGET`. 기본 구현은 `not_supported`(거부).

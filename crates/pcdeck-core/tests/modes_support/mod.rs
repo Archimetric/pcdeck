@@ -6,6 +6,7 @@
 //! 동작 함수는 운영과 같은 서명(증서가 묶인 `ClearedInstance`)만 구현한다 — 대상은 `instance_for` 로만 꺼낸다(R2c-T2).
 //! 일괄 최적화 ① 용: 프로세스마다 작업 집합(`ws`)·소유자(`other_user`·`owner_unknown`)·줄이기 거부(`trim_denied`),
 //! 세계의 앞 창 목록(`front`, `None` = 앞 창 판정 실패).
+//! 기준 상태(R-048) 용: 보이는 창이 있는 프로세스 = 닫기 반응이 창을 전제하는 것, `windows_unknown` = 창 목록을 읽지 못함.
 
 #![allow(dead_code)]
 
@@ -75,6 +76,8 @@ pub struct World {
     pub fail_processes: AtomicBool,
     /// 앞 창부터 Z 순서의 창 프로세스 번호. `None` = 앞 창 판정 실패
     pub front: Mutex<Option<Vec<u32>>>,
+    /// 켜면 창 목록 읽기가 실패한다
+    pub windows_unknown: AtomicBool,
 }
 
 impl World {
@@ -89,6 +92,7 @@ impl World {
             self_pid: 999,
             fail_processes: AtomicBool::new(false),
             front: Mutex::new(Some(Vec::new())),
+            windows_unknown: AtomicBool::new(false),
         }
     }
 
@@ -332,6 +336,15 @@ impl ModeOs for World {
 
     fn front_window_pids(&self) -> Result<Vec<u32>, ActFail> {
         self.front.lock().unwrap().clone().ok_or(ActFail::new(reason::FOREGROUND_WINDOW))
+    }
+
+    fn windowed_pids(&self) -> Result<Vec<u32>, ActFail> {
+        if self.windows_unknown.load(Ordering::SeqCst) {
+            return Err(ActFail::os(31));
+        }
+        let procs = self.procs.lock().unwrap();
+        let has = |p: &&FakeProc| !matches!(p.close, CloseBehavior::NoWindow | CloseBehavior::Background);
+        Ok(procs.iter().filter(has).map(|p| p.pid).collect())
     }
 
     fn working_set(&self, pid: u32, created: u64) -> Result<i64, ActFail> {

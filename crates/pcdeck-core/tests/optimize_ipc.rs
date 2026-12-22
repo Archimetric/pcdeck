@@ -23,7 +23,7 @@ fn decode(cmd: &str, args: &str) -> Result<OptimizeCommand, ErrorCode> {
 }
 
 #[test]
-fn decode_accepts_the_six_commands_and_rejects_bad_args() {
+fn decode_accepts_the_ten_commands_and_rejects_bad_args() {
     assert_eq!(decode("optimize.preview", r#"{"step":"trim"}"#), Ok(OptimizeCommand::Preview { step: Step::Trim }));
     assert_eq!(decode("optimize.preview", r#"{"step":"close"}"#), Ok(OptimizeCommand::Preview { step: Step::Close }));
     assert_eq!(
@@ -50,7 +50,46 @@ fn decode_accepts_the_six_commands_and_rejects_bad_args() {
     // 작업 모드 입구로는 일괄 최적화 명령이 들어가지 않는다(다리가 따로 가른다)
     assert_eq!(ModeRequest::decode(&req("optimize.apply", r#"{"step":"trim"}"#)).unwrap_err().error.code, ErrorCode::UnsupportedType);
     assert_eq!(decode_any(&req("optimize.apply", r#"{"step":"trim"}"#)).unwrap_err().error.code, ErrorCode::UnsupportedType);
-    assert_eq!(OptimizeCommand::NAMES.len(), 6);
+    // R-048 기준 상태 네 명령
+    assert_eq!(decode("optimize.baseline_info", "{}"), Ok(OptimizeCommand::BaselineInfo));
+    assert_eq!(decode("optimize.baseline_preview", "{}"), Ok(OptimizeCommand::BaselinePreview));
+    assert_eq!(decode("optimize.baseline_save", "{}"), Ok(OptimizeCommand::BaselineSave { replace: false }));
+    assert_eq!(decode("optimize.baseline_save", r#"{"replace":true}"#), Ok(OptimizeCommand::BaselineSave { replace: true }));
+    assert_eq!(
+        decode("optimize.baseline_apply", r#"{"preview_token":"ob1","names":["a.exe"]}"#),
+        Ok(OptimizeCommand::BaselineApply { preview_token: Some("ob1".into()), names: vec!["a.exe".into()] })
+    );
+    let eleven = format!(r#"{{"names":[{}]}}"#, vec!["\"a.exe\""; 11].join(","));
+    for args in ["{}", r#"{"names":[]}"#, r#"{"names":"a.exe"}"#, r#"{"names":[1]}"#, r#"{"names":["C:\\a.exe"]}"#, r#"{"names":["a.exe"],"trigger":"auto"}"#, &eleven] {
+        assert_eq!(decode("optimize.baseline_apply", args), Err(bad), "{args}");
+    }
+    assert_eq!(decode("optimize.baseline_info", r#"{"x":1}"#), Err(bad));
+    assert_eq!(OptimizeCommand::NAMES.len(), 10);
+}
+
+/// R-048: 기준 저장 → 새 프로그램 → 미리보기 → 실행의 응답 모양.
+#[test]
+fn baseline_round_trip() {
+    let world = Arc::new(World::new());
+    world.spawn("base.exe", CloseBehavior::Obey);
+    let e = engine("opt-ipc-baseline", world.clone());
+    assert_eq!(ok(&call(&e, "optimize.baseline_info", "{}")).get("baseline"), Some(&Value::Null));
+    let err = call(&e, "optimize.baseline_preview", "{}");
+    assert_eq!(err.get("error").and_then(|e| e.get("code")).and_then(Value::as_str), Some("INVALID_REQUEST"));
+    let s = call(&e, "optimize.baseline_save", "{}");
+    assert_eq!(ok(&s).get("baseline").and_then(|b| b.get("name_count")).and_then(Value::as_i64), Some(1));
+    world.spawn("new.exe", CloseBehavior::Obey);
+    let p = call(&e, "optimize.baseline_preview", "{}");
+    let p = ok(&p);
+    let items = p.get("items").and_then(Value::as_array).unwrap();
+    assert_eq!(items.iter().filter_map(|i| i.get("exe_name").and_then(Value::as_str)).collect::<Vec<_>>(), ["new.exe"]);
+    assert_eq!(p.get("row_warning_ko").and_then(Value::as_str), Some(text::ROW_WARNING));
+    let tok = p.get("preview_token").and_then(Value::as_str).unwrap().to_owned();
+    let a = call(&e, "optimize.baseline_apply", &format!(r#"{{"preview_token":"{tok}","names":["new.exe"]}}"#));
+    let a = ok(&a);
+    assert_eq!(a.get("close").and_then(|c| c.get("state")).and_then(Value::as_str), Some("active"));
+    assert_eq!(a.get("trim").and_then(|t| t.get("result")).and_then(|r| r.get("state")).and_then(Value::as_str), Some("completed"));
+    assert_eq!((world.count("new.exe"), world.count("base.exe")), (0, 1));
 }
 
 fn engine(name: &str, world: Arc<World>) -> Engine {
@@ -156,14 +195,23 @@ fn only_the_screen_command_handler_calls_the_optimize_apply_functions() {
     let mut hits = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
-        for needle in ["optimize_apply_trim", "optimize_apply_close"] {
+        for needle in ["optimize_apply_trim", "optimize_apply_close", "optimize_apply_baseline", "optimize_baseline_save"] {
             if call_sites(&src, needle) > 0 {
                 hits.push(format!("{}:{needle}", f.file_name().unwrap().to_string_lossy()));
             }
         }
     }
     hits.sort();
-    assert_eq!(hits, vec!["handler.rs:optimize_apply_close", "handler.rs:optimize_apply_trim"], "{hits:?}");
+    assert_eq!(
+        hits,
+        vec![
+            "handler.rs:optimize_apply_baseline",
+            "handler.rs:optimize_apply_close",
+            "handler.rs:optimize_apply_trim",
+            "handler.rs:optimize_baseline_save"
+        ],
+        "{hits:?}"
+    );
     // 음성 대조군
     let injected = "fn on_pressure(e: &Engine) {\n    let _ = e.optimize_apply_trim(&Requester::auto(), None, true);\n}\n";
     assert_eq!(call_sites(injected, "optimize_apply_trim"), 1);
